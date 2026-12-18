@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <script src="../shared/theme.js"></script>
+    <link rel="stylesheet" href="../shared/ui.css" />
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body class="shell-rail">
+    <div class="sp push-shell">
+      <header class="sp-hd">
+        <div class="sp-hd-main">
+          <div class="sp-brand">CrispLogin</div>
+          <button
+            class="sp-domain"
+            id="domain-trigger"
+            type="button"
+            data-i18n-title="snap.openManager"
+            aria-expanded="false"
+            aria-controls="snapshot-view"
+            disabled
+          >
+            <span id="current-domain" class="mono">—</span>
+            <span class="sp-domain-caret" aria-hidden="true">›</span>
+          </button>
+          <div class="sp-host-meta">
+            <span class="chip chip-off" id="session-chip" data-i18n="header.detecting"></span>
+          </div>
+        </div>
+        <div class="sp-hd-actions">
+          <!-- 设置页入口：页脚那条链接在长列表底下，滚动才看得见；
+               放在标题栏才和 popup 右上角那颗齿轮是同一个位置。 -->
+          <button
+            class="icon-btn"
+            id="open-options-top"
+            data-i18n-title="common.settings"
+            data-i18n-aria="common.settings"
+          >
+            <svg viewBox="0 0 14 14" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="7" cy="7" r="3.1" />
+              <path d="M7 2.2v1.5M9.9 3.4 9.2 4.7M11.2 6.1l-1.4.5M10.6 9.4 9.4 8.6M8 11.6l-.4-1.4M5.2 10.9l.7-1.3M2.8 9l1.4-.5M3.4 5.6l1.3.8" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="capability" class="notice hidden"></div>
+
+      <!-- ================= 容器 ================= -->
+      <section class="zone zone-sess">
+        <div class="zone-hd">
+          <span class="zone-ic" aria-hidden="true">
+            <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="1.8" y="2.6" width="10.4" height="8.8" rx="1.6" />
+              <path d="M1.8 5.4h10.4" />
+              <circle cx="3.7" cy="4" r="0.55" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span class="zone-t" data-i18n="sess.title"></span>
+          <span class="zone-n" id="session-count"></span>
+          <button class="btn btn-sm zone-act" id="new-isolated" data-i18n-title="sess.newHint">
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 2.2v7.6M2.2 6h7.6" />
+            </svg>
+            <span data-i18n="sess.new"></span>
+          </button>
+        </div>
+        <div class="zone-bd">
+          <input
+            class="list-filter"
+            id="session-filter"
+            type="text"
+            data-i18n-aria="sess.filter"
+            data-i18n-placeholder="sess.filter"
+            autocomplete="off"
+          />
+          <div id="session-list" class="session-list"></div>
+          <div class="pager hidden" id="session-pager">
+            <button class="mini-btn" id="session-prev" type="button" data-i18n="common.prev"></button>
+            <span class="faint" id="session-page"></span>
+            <button class="mini-btn" id="session-next" type="button" data-i18n="common.next"></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 偏好 ================= -->
+      <section class="zone zone-pref">
+        <div class="zone-hd">
+          <span class="zone-ic" aria-hidden="true">
+            <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 4.2h10M2 9.8h10" />
+              <circle cx="5" cy="4.2" r="1.5" fill="currentColor" stroke="none" />
+              <circle cx="9.2" cy="9.8" r="1.5" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span class="zone-t" data-i18n="pref.title"></span>
+        </div>
+        <div class="zone-bd zone-bd-flush">
+          <label class="tg">
+            <span class="tg-txt">
+              <span data-i18n="pref.group"></span>
+              <span class="tg-sub" id="t-group-sub" data-i18n="pref.groupSub"></span>
+            </span>
+            <span class="switch"><input type="checkbox" id="t-group" /></span>
+          </label>
+          <label class="tg">
+            <span class="tg-txt">
+              <span class="tg-name"><span data-i18n="pref.window"></span><span class="pro-tag">PRO</span></span>
+              <span class="tg-sub" id="t-temp-window-sub" data-i18n="pref.windowSub"></span>
+            </span>
+            <span class="switch"><input type="checkbox" id="t-temp-window" /></span>
+          </label>
+          <!-- 这两条对默认容器同样有效：临近 Tab 决定新标签页开在哪儿，
+               UA 决定这个容器发请求时自称是谁。 -->
+          <label class="tg">
+            <span class="tg-txt">
+              <span class="tg-name"><span data-i18n="pref.near"></span><span class="pro-tag">PRO</span></span>
+              <span class="tg-sub" data-i18n="pref.nearSub"></span>
+            </span>
+            <span class="switch"><input type="checkbox" id="t-near" /></span>
+          </label>
+          <div class="tg tg-field">
+            <span class="tg-txt">
+              <span class="tg-name"><span data-i18n="pref.ua"></span><span class="pro-tag">PRO</span></span>
+              <span class="tg-sub" id="ua-sub" data-i18n="pref.uaSub"></span>
+            </span>
+            <select class="sel" id="ua-select" data-i18n-title="pref.uaHint"></select>
+          </div>
+          <!-- 出口代理：容器级。Chrome 只有一份代理设置，生效的是活动标签页所属容器那条。 -->
+          <div class="tg tg-field">
+            <span class="tg-txt">
+              <span data-i18n="pref.proxy"></span>
+              <span class="tg-sub" id="proxy-sub" data-i18n="pref.proxyDirect"></span>
+            </span>
+            <span class="proxy-pick">
+              <select class="sel" id="proxy-select" data-i18n-title="pref.proxyHint"></select>
+              <button class="mini-btn" id="proxy-manage" type="button" data-i18n-title="pref.proxyManageHint" data-i18n="common.manage"></button>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <footer class="sp-ft">
+        <button class="link" id="open-options" data-i18n="common.settings"></button>
+        <span class="faint" data-i18n="app.localOnly"></span>
+      </footer>
+    </div>
+
+    <!-- ================= 快照管理（从右侧推入） ================= -->
+    <div class="view-veil" id="snapshot-veil"></div>
+
+    <section
+      class="view"
+      id="snapshot-view"
+      role="dialog"
+      aria-modal="true"
+      data-i18n-aria="snap.manager"
+      aria-hidden="true"
+    >
+      <header class="view-hd">
+        <button class="view-back" id="snapshot-back" type="button" data-i18n-title="common.back">
+          <span class="chev" aria-hidden="true">‹</span><span data-i18n="common.back"></span>
+        </button>
+        <div class="view-hd-txt">
+          <div class="view-title" data-i18n="snap.manager"></div>
+          <div class="view-sub mono" id="snapshot-domain">—</div>
+        </div>
+      </header>
+
+      <div class="view-body">
+        <div id="site-body">
+          <section class="zone zone-site">
+            <div class="zone-hd">
+              <span class="zone-ic" aria-hidden="true">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="7" cy="7" r="5" />
+                  <path d="M2 7h10M7 2c1.6 1.5 1.6 8.5 0 10M7 2c-1.6 1.5-1.6 8.5 0 10" />
+                </svg>
+              </span>
+              <span class="zone-t" data-i18n="site.currentAccount"></span>
+            </div>
+            <div class="zone-bd zone-bd-pad">
+              <div class="acct" id="acct">
+                <div class="acct-row">
+                  <div class="ava" id="acct-ava">?</div>
+                  <div class="acct-main">
+                    <div class="acct-name" id="acct-name" data-i18n="site.noAccount"></div>
+                    <div class="acct-sub" id="acct-sub" data-i18n="site.loginHint"></div>
+                  </div>
+                  <button
+                    class="logout-btn"
+                    id="logout"
+                    type="button"
+                    aria-expanded="false"
+                    aria-controls="logout-more"
+                    data-i18n-title="site.logoutHint"
+                    data-i18n="site.logout"
+                  ></button>
+                </div>
+
+                <!-- 点「登出」展开：直接登出 / 保存并登出 -->
+                <div class="acct-more" id="logout-more">
+                  <div class="acct-more-in">
+                    <button class="logout-opt" id="logout-direct" type="button" data-i18n="site.logoutDirect"></button>
+                    <button class="logout-opt primary" id="logout-save" type="button" data-i18n="site.logoutSave"></button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 有「使用中」的快照时，主按钮是"更新这一条"，旁边再给一个"另存一条新的" -->
+              <div class="cap-row">
+                <button class="btn btn-primary" id="capture" data-i18n="snap.save"></button>
+                <button
+                  class="btn btn-ghost hidden"
+                  id="capture-new"
+                  type="button"
+                  data-i18n-title="snap.saveAsNewHint"
+                  data-i18n="snap.saveAsNew"
+                ></button>
+              </div>
+            </div>
+          </section>
+
+          <section class="zone zone-snap">
+            <div class="zone-hd">
+              <span class="zone-ic" aria-hidden="true">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M7 1.8 12.2 4.6 7 7.4 1.8 4.6Z" />
+                  <path d="M2.4 7.3 7 9.9l4.6-2.6M2.4 9.9 7 12.5l4.6-2.6" />
+                </svg>
+              </span>
+              <span class="zone-t" data-i18n="snap.title"></span>
+              <span class="zone-n" id="profiles-n"></span>
+            </div>
+            <div class="zone-bd">
+              <input
+                class="list-filter"
+                id="profiles-filter"
+                type="text"
+                data-i18n-placeholder="snap.filter"
+                autocomplete="off"
+              />
+              <div id="profiles" class="profiles"></div>
+              <div class="pager hidden" id="profiles-pager">
+                <button class="mini-btn" id="profiles-prev" type="button" data-i18n="common.prev"></button>
+                <span class="faint" id="profiles-page"></span>
+                <button class="mini-btn" id="profiles-next" type="button" data-i18n="common.next"></button>
+              </div>
+            </div>
+          </section>
+
+          <section class="zone zone-policy">
+            <div class="zone-hd">
+              <span class="zone-ic" aria-hidden="true">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M2 4.2h10M2 9.8h10" />
+                  <circle cx="5" cy="4.2" r="1.5" fill="currentColor" stroke="none" />
+                  <circle cx="9.2" cy="9.8" r="1.5" fill="currentColor" stroke="none" />
+                </svg>
+              </span>
+              <span class="zone-t" data-i18n="policy.title"></span>
+            </div>
+            <div class="zone-bd zone-bd-flush">
+              <label class="tg">
+                <span class="tg-txt">
+                  <span data-i18n="policy.auto"></span>
+                  <span class="tg-sub" id="t-auto-sub" data-i18n="policy.autoSub"></span>
+                </span>
+                <span class="switch"><input type="checkbox" id="t-auto" /></span>
+              </label>
+              <label class="tg">
+                <span class="tg-txt">
+                  <span data-i18n="policy.snap"></span>
+                  <span class="tg-sub" id="t-snapshot-sub" data-i18n="policy.snapSub"></span>
+                </span>
+                <span class="switch"><input type="checkbox" id="t-snapshot" /></span>
+              </label>
+            </div>
+          </section>
+        </div>
+
+        <div id="site-empty" class="notice hidden" data-i18n="site.unsupportedShort"></div>
+      </div>
+    </section>
+
+    <!-- 通用小编辑器：改名不用浏览器 prompt -->
+    <div class="editor hidden" id="editor">
+      <div class="editor-card">
+        <div class="editor-title" id="editor-title" data-i18n="snap.rename"></div>
+        <input type="text" id="editor-input" maxlength="40" />
+        <div class="editor-actions">
+          <button class="btn btn-ghost btn-sm" id="editor-cancel" data-i18n="common.cancel"></button>
+          <button class="btn btn-primary btn-sm" id="editor-ok" data-i18n="common.save"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>

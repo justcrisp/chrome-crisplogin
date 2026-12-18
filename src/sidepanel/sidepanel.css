@@ -1,0 +1,254 @@
+/* 侧边栏：比 popup 更宽、更长，布局按窄窗口优先。 */
+
+body {
+  /* 横向留白。挂在 body 上而不是 .sp 上：推入的视图（.view）是 body 的
+     子元素、在 .sp 外面，挂在 .sp 上它就拿不到这个值。 */
+  --gut: 16px;
+  min-width: 292px;
+  /* 画布。.sp 是那张纸 —— 侧边栏拖宽之后（Chrome 允许到半屏）纸只有 560px，
+     两边露出来的就是这里。窄的时候 .sp 铺满，看不出来，也不碍事。 */
+  background: var(--bg);
+  /* 底层页面被推开时会超出右边界，别让它长出横向滚动条 */
+  overflow-x: hidden;
+}
+
+.sp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* 分区之间不留 gap：分隔线由 .zone + .zone 那条发丝线负责。
+     留 gap 会把线切成一段段悬空的横杠，看起来像没收尾的列表。 */
+  gap: 0;
+  /* 页脚现在是灰带（.sp-ft），底部由它自己收口 —— 再留 24px 会在灰带下面
+     露出一条白边，看起来像灰带没铺到底。 */
+  padding: 0;
+  max-width: 560px;
+  margin: 0 auto;
+  background: var(--surface);
+}
+
+/* ---------- 头部 ---------- */
+
+/*
+ * 和 popup 同一套排法：三行 —— 品牌水印 / 域名 / 当前容器。
+ * 以前是「26px logo + 品牌名 + 一行灰域名」，品牌名和域名一样重，
+ * 眼睛没有落点；这一屏的主语是域名，所以域名是唯一的大字。
+ *
+ * 底色从磨砂改成实色：整页已经是一张纸，吸顶时磨砂会透出下面的字，
+ * 看起来像蒙了一层脏。发丝线加实色已经足够说明"内容从底下滚过去"。
+ */
+/*
+ * 头部是**框**，不是内容（和 popup 的 .hd 同一个决定）。
+ *
+ * 侧边栏比 popup 更高，头部和下面那一长串容器/偏好/代理更容易糊成一片。
+ * 退到 --bg 之后，域名所在的那一段成了一条独立的带子，下面的列表才立起来。
+ */
+.sp-hd {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px var(--gut) 11px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  /* 滚动之后再加一道投影（ui.css 的 `.sp-hd.is-lifted`） */
+}
+
+.sp-hd-main {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 品牌名是水印，不是标题：一行字距拉开的小字，压在域名上方。
+   头部退到 --bg 之后 --text-3 只有 2.6:1，抬到 --text-2（理由同 popup 的 .brand-name）。 */
+.sp-brand {
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+/*
+ * 域名 = 这一屏唯一的大字，也是打开快照管理的入口。
+ *
+ * 它原来是一颗 11px 的小胶囊，看起来像标签而不是按钮 —— 而它其实是
+ * 这个面板的第二层入口。现在它就是标题本身，右端一个 › 说明点开还有一层。
+ *
+ * 等宽字体是刻意的：它是个地址，不是个名字。
+ */
+.sp-domain {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* display: flex 会盖掉 [hidden] 的默认 display:none，得显式写一条 */
+.sp-domain[hidden] {
+  display: none;
+}
+
+/* 悬停只动下划线和箭头，不做背景块：19px 的一行铺一层底色太吵 */
+.sp-domain:hover:not(:disabled) #current-domain {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+}
+
+.sp-domain:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+  border-radius: var(--radius-xs);
+}
+
+.sp-domain:disabled {
+  cursor: default;
+}
+
+.sp-domain #current-domain {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-domain-caret {
+  flex-shrink: 0;
+  margin-left: 1px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  line-height: 1;
+  transition: color 0.14s;
+}
+
+.sp-domain:hover:not(:disabled) .sp-domain-caret {
+  color: var(--text-2);
+}
+
+/* 第三行：当前容器。胶囊自带的圆点就是容器色，和左边那条边同一个色 */
+.sp-host-meta {
+  margin-top: 5px;
+}
+
+/* 标题栏右上角：只有齿轮。和 popup 的右上角是同一组东西，用户不用重新找 */
+.sp-hd-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.sp-hd-actions .icon-btn {
+  color: var(--text-3);
+}
+
+/* ---------- 视图 ---------- */
+
+/* 视图内容区本身已经由 .view-body 处理（gap 0 + 分区自带 --gut） */
+#site-empty {
+  margin: 12px var(--gut);
+}
+
+/* ---------- 容器列表（行样式在 shared/ui.css，popup 用同一套） ---------- */
+
+.sess-hit.is-busy {
+  opacity: 0.5;
+}
+
+.btn.is-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 24%, var(--border));
+}
+
+.btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-weak);
+}
+
+/* ---------- 域名 ---------- */
+
+/* 字号和省略都在 .sp-domain 那一段里，这里只剩等宽字体 ——
+   它是个地址，不是个名字。 */
+#current-domain {
+  max-width: 100%;
+  font-family: var(--mono);
+}
+
+/* 代理下拉和 UA 下拉现在都独占一行（见 ui.css 的 .tg-field），
+   这里只剩按钮高度：28px 是这一行的控件档位 */
+.proxy-pick .mini-btn {
+  height: 28px;
+  padding: 0 8px;
+  color: var(--text-2);
+}
+
+/* ---------- 提示 / 页脚 ---------- */
+
+/* 提示条是"浮起来"的东西，所以留边框；但它在 .sp 里是直接子元素，
+   现在 .sp 没有横向内边距了，得自己带 --gut。 */
+.notice {
+  padding: 9px 11px;
+  margin: 12px var(--gut) 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--warn) 20%, transparent);
+  background: var(--warn-weak);
+  color: var(--warn);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+}
+
+/*
+ * 页脚两行：设置入口 + 一行「全部在本机处理」。
+ * 原来是「Settings · 一句话」排成一行，中文/德文里那句话要折行，
+ * 折出来的第二行会缩在中间那个「·」后面，看起来像排版塌了。
+ * 拆成两行，两行都从左边留白线起，读起来像书末的版权行。
+ */
+/*
+ * 页脚和 popup 的 .ft 同一个决定：它是**框**，不是内容。
+ * 退到 --bg 之后整页成了「灰框 / 白纸 / 灰框」，纸的两头都收得住了。
+ */
+.sp-ft {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  margin-top: 2px;
+  padding: 12px var(--gut) 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+}
+
+.link {
+  padding: 0;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  transition: color 0.14s;
+}
+
+.link:hover {
+  color: var(--text);
+}
+
+.link:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+  border-radius: var(--radius-xs);
+}

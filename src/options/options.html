@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title data-i18n="app.storeName"></title>
+    <script src="../shared/theme.js"></script>
+    <link rel="stylesheet" href="../shared/ui.css" />
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="page-hd">
+        <div class="hd-main">
+          <h1 data-i18n="app.name"></h1>
+          <p class="sub" data-i18n="app.tagline"></p>
+        </div>
+        <span class="ver" data-version></span>
+      </header>
+
+      <!--
+        导航是 5 组，不是 11 项。
+        11 项等于"每一节都同样重要"，而且 760px 一行装不下 —— 上一版靠横向滚动
+        把第 10 项藏起来，用户不知道它还在。分组之后，一屏能看完全部入口，
+        而且"设置页有几件事"这件事本身变得可回答：五件。
+        分组名是新的（nav.general / nav.containers / nav.data / nav.about），
+        「快照」直接复用 nav.profiles。
+      -->
+      <nav class="nav">
+        <a href="#general" data-i18n="nav.general"></a>
+        <a href="#snapshots" data-i18n="nav.profiles"></a>
+        <a href="#containers" data-i18n="nav.containers"></a>
+        <a href="#data" data-i18n="nav.data"></a>
+        <a href="#about" data-i18n="nav.about"></a>
+      </nav>
+
+      <section class="stats">
+        <div class="stat"><b id="s-domains">0</b><span data-i18n="stat.sites"></span></div>
+        <div class="stat"><b id="s-profiles">0</b><span data-i18n="stat.profiles"></span></div>
+        <div class="stat"><b id="s-awipe">0</b><span data-i18n="stat.wipe"></span></div>
+        <div class="stat"><b id="s-hist">0</b><span data-i18n="stat.history"></span></div>
+      </section>
+
+      <!-- ================= 1 通用 ================= -->
+      <section class="grp" id="general">
+        <h2 class="grp-t" data-i18n="nav.general"></h2>
+
+      <section class="card sec" id="appearance">
+          <div class="sec-hd">
+            <h3 data-i18n="nav.appearance"></h3>
+          </div>
+
+        <!-- 语言：51 门，选项**一律写本族语名**（不跟着界面语言翻）——
+             看不懂当前界面语言的人，唯一认得出来的就是自己那门语言的名字。
+             原生 <select> 而不是自绘菜单：51 项要能键盘输入首字母跳转，
+             自绘的那套还得自己实现滚动与定位。 -->
+        <div class="row row-static">
+          <div class="row-main">
+            <div class="row-t" data-i18n="set.language"></div>
+            <div class="row-d" data-i18n="set.languageDesc"></div>
+          </div>
+          <select class="sel" id="lang-select" data-i18n-aria="set.language"></select>
+        </div>
+
+        <div class="theme-pick" id="theme-pick" role="radiogroup" data-i18n-aria="appearance.themeAria">
+          <button class="theme-opt" type="button" role="radio" aria-checked="false" data-mode="auto">
+            <span class="theme-shot is-auto" aria-hidden="true"></span>
+            <span class="theme-name" data-i18n="theme.auto"></span>
+            <span class="theme-desc" data-i18n="theme.autoDesc"></span>
+          </button>
+          <button class="theme-opt" type="button" role="radio" aria-checked="false" data-mode="light">
+            <span class="theme-shot is-light" aria-hidden="true"></span>
+            <span class="theme-name" data-i18n="theme.light"></span>
+            <span class="theme-desc" data-i18n="theme.lightDesc"></span>
+          </button>
+          <button class="theme-opt" type="button" role="radio" aria-checked="false" data-mode="dark">
+            <span class="theme-shot is-dark" aria-hidden="true"></span>
+            <span class="theme-name" data-i18n="theme.dark"></span>
+            <span class="theme-desc" data-i18n="theme.darkDesc"></span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ================= 默认策略 ================= -->
+      <section class="card sec" id="defaults">
+        <div class="sec-hd">
+          <h3 data-i18n="nav.defaults"></h3>
+          <p data-i18n="opt.defaultsBody"></p>
+        </div>
+        <label class="row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.defaultAuto"></div>
+            <div class="row-d" data-i18n="opt.defaultAutoSub"></div>
+          </div>
+          <span class="switch"><input type="checkbox" id="d-auto" /></span>
+        </label>
+        <label class="row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.defaultHistory"></div>
+            <div class="row-d" data-i18n="opt.defaultHistorySub"></div>
+          </div>
+          <span class="switch"><input type="checkbox" id="d-hist" /></span>
+        </label>
+        <label class="row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.defaultBoot"></div>
+            <div class="row-d" data-i18n="opt.defaultBootSub"></div>
+          </div>
+          <span class="switch"><input type="checkbox" id="d-boot" /></span>
+        </label>
+        <label class="row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.defaultCache"></div>
+            <div class="row-d" data-i18n-html="opt.defaultCacheSub"></div>
+          </div>
+          <span class="switch"><input type="checkbox" id="d-cache" /></span>
+        </label>
+      </section>
+      </section>
+
+      <!-- ================= 2 快照 ================= -->
+      <section class="grp" id="snapshots">
+        <!-- 这一组的第一块没有小标题：组名就是它。计数胶囊跟着组名走 -->
+        <h2 class="grp-t">
+          <span data-i18n="nav.profiles"></span>
+          <span class="count" id="profiles-n"></span>
+        </h2>
+
+      <section class="card sec" id="profiles">
+          <div id="profile-groups"></div>
+
+        <!-- 导入同名快照的记住项：只在用户勾过「不再提示」时出现。
+             必须有一个"恢复询问"的出口 —— 一个永远不再问的覆盖开关，
+             用户想改回来时在界面上找不到任何入口。 -->
+        <div class="row row-static hidden" id="conflict-pref-row">
+          <div class="row-main">
+            <div class="row-d" id="conflict-pref-text"></div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="conflict-pref-reset" data-i18n="opt.conflictReset"></button>
+        </div>
+
+        <!-- 快照加密：它加密的对象就是上面这份快照库，所以归在这一组里，
+             而不是和「导出 / 导入」并排 —— 后者处理的是**全部用户数据**。 -->
+        <div class="sub-hd"><span data-i18n="nav.vault"></span></div>
+        <p class="row-d" data-i18n="opt.vaultBody"></p>
+        <div id="vault-state" class="vault-state"></div>
+      </section>
+      </section>
+
+      <!-- ================= 3 容器与站点 ================= -->
+      <section class="grp" id="containers">
+        <h2 class="grp-t" data-i18n="nav.containers"></h2>
+
+      <!-- ================= 容器与标签 ================= -->
+      <section class="card sec" id="sessions">
+        <div class="sec-hd">
+          <h3 data-i18n="nav.sessions"></h3>
+        </div>
+        <label class="row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="pref.group"></div>
+            <div class="row-d" data-i18n="opt.groupSub"></div>
+          </div>
+          <span class="switch"><input type="checkbox" id="d-group" /></span>
+        </label>
+        <label class="row">
+          <div class="row-main">
+            <div class="row-t">
+              <span data-i18n="pref.window"></span>
+              <span class="pro-tag">PRO</span>
+            </div>
+            <div class="row-d" data-i18n="opt.windowSub"></div>
+          </div>
+          <span class="switch"><input type="checkbox" id="d-temp-window" /></span>
+        </label>
+      </section>
+
+      <!-- ================= 代理 ================= -->
+      <section class="card sec" id="proxy">
+        <div class="sec-hd">
+          <h3><span data-i18n="nav.proxy"></span> <span class="count" id="proxy-n"></span></h3>
+        </div>
+
+        <div class="ptable">
+          <div class="phead">
+            <span data-i18n="nav.proxy"></span>
+            <span class="ta-c" data-i18n="opt.colUsedBy"></span>
+            <span class="ta-r" data-i18n="opt.colActions"></span>
+          </div>
+          <div id="proxy-list"></div>
+        </div>
+
+        <div class="sub-hd"><span id="proxy-form-title" data-i18n="opt.addProxy"></span></div>
+        <div class="pform">
+          <div class="seg" id="proxy-kind" role="tablist" data-i18n-aria="opt.kindAria">
+            <button class="seg-btn" type="button" role="tab" data-kind="fixed" aria-selected="true" data-i18n="opt.kindFixed"></button>
+            <button class="seg-btn" type="button" role="tab" data-kind="pac" aria-selected="false" data-i18n="opt.kindPac"></button>
+            <button class="seg-btn" type="button" role="tab" data-kind="clash" aria-selected="false" data-i18n="opt.kindClash"></button>
+          </div>
+
+          <div class="pane" id="pane-fixed">
+            <div class="pform-row">
+              <input
+                type="text"
+                id="proxy-url"
+                data-i18n-placeholder="opt.phProxyUrl"
+                autocomplete="off"
+              />
+              <button class="btn btn-ghost btn-sm" id="proxy-fill" type="button" data-i18n="opt.fill"></button>
+            </div>
+            <div class="pform-row">
+              <input type="text" id="proxy-name" data-i18n-placeholder="opt.phNameAddr" maxlength="40" />
+              <select class="sel" id="proxy-scheme" data-i18n-title="opt.schemeAria"></select>
+              <input type="text" id="proxy-host" data-i18n-placeholder="opt.phHost" autocomplete="off" />
+              <input
+                type="text"
+                id="proxy-port"
+                data-i18n-placeholder="opt.phPort"
+                inputmode="numeric"
+                autocomplete="off"
+              />
+            </div>
+            <div class="pform-row">
+              <input type="text" id="proxy-user" data-i18n-placeholder="opt.phUser" />
+              <input type="password" id="proxy-pass" data-i18n-placeholder="opt.phPass" />
+              <input
+                type="text"
+                id="proxy-bypass"
+                data-i18n-placeholder="opt.phBypass"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+
+          <div class="pane hidden" id="pane-pac">
+            <div class="pform-row">
+              <select class="sel" id="pac-source" data-i18n-title="opt.pacSourceAria">
+                <option value="url" data-i18n="opt.srcUrl"></option>
+                <option value="local" data-i18n="opt.srcLocal"></option>
+              </select>
+              <input
+                type="text"
+                id="pac-url"
+                placeholder="https://example.com/proxy.pac"
+                autocomplete="off"
+              />
+              <button class="btn btn-ghost btn-sm" id="pac-check" type="button" data-i18n="opt.check"></button>
+            </div>
+            <div class="pform-row hidden" id="pac-file-row">
+              <button class="btn btn-ghost btn-sm" id="pac-pick" type="button" data-i18n="opt.pickPac"></button>
+              <span class="picked" id="pac-picked" data-i18n="opt.noFile"></span>
+              <input type="file" id="pac-file" accept=".pac,.txt,text/plain" hidden />
+            </div>
+            <div class="pform-row">
+              <input type="text" id="pac-name" data-i18n-placeholder="opt.phNameSource" maxlength="40" />
+            </div>
+            <div class="pform-note" data-i18n="opt.pacNote"></div>
+          </div>
+
+          <div class="pane hidden" id="pane-clash">
+            <div class="pform-row">
+              <select class="sel" id="clash-source" data-i18n-title="opt.clashSourceAria">
+                <option value="url" data-i18n="opt.srcUrl"></option>
+                <option value="local" data-i18n="opt.srcLocal"></option>
+              </select>
+              <input
+                type="text"
+                id="clash-url"
+                data-i18n-placeholder="opt.phClashUrl"
+                autocomplete="off"
+              />
+              <button class="btn btn-ghost btn-sm" id="clash-load" type="button" data-i18n="opt.load"></button>
+            </div>
+            <div class="pform-row hidden" id="clash-file-row">
+              <button class="btn btn-ghost btn-sm" id="clash-pick" type="button" data-i18n="opt.pickYaml"></button>
+              <span class="picked" id="clash-picked" data-i18n="opt.noFile"></span>
+              <input type="file" id="clash-file" accept=".yaml,.yml,.txt,text/yaml" hidden />
+            </div>
+            <div class="clash-list" id="clash-list"></div>
+            <div class="pform-note" data-i18n="opt.clashNote"></div>
+          </div>
+
+          <div class="pform-actions">
+            <button class="btn btn-ghost btn-sm hidden" id="proxy-cancel" type="button" data-i18n="opt.cancelEdit"></button>
+            <button class="btn btn-primary btn-sm" id="proxy-save" type="button" data-i18n="opt.save"></button>
+          </div>
+
+          <!-- 三个「填了也没用」的坑：密码明文、SOCKS 凭据、默认 bypass。
+               只有真的要填这个表单的人才需要，所以折起来。 -->
+          <details class="disc">
+            <summary data-i18n="opt.proxyNoteSum"></summary>
+            <p data-i18n-html="opt.proxyNote"></p>
+          </details>
+        </div>
+
+        <label class="row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.freeze"></div>
+            <div class="row-d" data-i18n="opt.freezeShort"></div>
+          </div>
+          <span class="switch"><input type="checkbox" id="proxy-freeze" /></span>
+        </label>
+
+        <label class="row row-sub">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.freezeAll"></div>
+            <div class="row-d" data-i18n="opt.freezeAllShort"></div>
+          </div>
+          <span class="switch"><input type="checkbox" id="freeze-inactive" /></span>
+        </label>
+
+        <!-- 两条规则的完整推理：都是「为什么」，不是「是什么」。
+             放在这一组末尾，收起来。 -->
+        <details class="disc">
+          <summary data-i18n="opt.freezeWhy"></summary>
+          <p data-i18n-html="opt.freezeSub"></p>
+          <p data-i18n-html="opt.freezeAllSub"></p>
+        </details>
+      </section>
+
+      <!-- ================= 已托管站点 ================= -->
+      <section class="card sec" id="sites">
+        <div class="sec-hd">
+          <h3><span data-i18n="nav.sites"></span> <span class="count" id="domains-n"></span></h3>
+          <p data-i18n="opt.sitesBody"></p>
+        </div>
+        <div class="table">
+          <div class="thead">
+            <span data-i18n="opt.colSite"></span>
+            <span class="ta-c" data-i18n="policy.auto"></span>
+            <span class="ta-c" data-i18n="opt.colProfiles"></span>
+            <span class="ta-r" data-i18n="opt.colActions"></span>
+          </div>
+          <div id="domains" class="tbody"></div>
+        </div>
+      </section>
+      </section>
+
+      <!-- ================= 4 数据 ================= -->
+      <section class="grp" id="data">
+        <h2 class="grp-t" data-i18n="nav.data"></h2>
+
+      <!-- ================= 加密备份（全部用户数据） =================
+           和「快照加密」分开：那个只锁快照库，这个是**整份数据**的进出口
+           （设置、容器、代理、站点规则、每一条快照）。
+           两件事的口令互不相干，放在一组里会被读成"同一个密码"。 -->
+      <section class="card sec" id="backup">
+        <div class="sec-hd">
+          <h3 data-i18n="bk.title"></h3>
+          <p data-i18n="bk.body"></p>
+        </div>
+
+        <!-- 导出：先点按钮，再要密码。密码框平时不出现 ——
+             常驻一个空的「密码（至少 8 位）」会让人以为密码已经设好了。 -->
+        <div class="row row-static">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.exportAll"></div>
+            <div class="row-d" data-i18n="bk.exportSub"></div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="bk-export-open" data-i18n="bk.export"></button>
+        </div>
+
+        <div class="bk-form hidden" id="bk-export-form">
+          <input
+            type="password"
+            id="bk-export-pass"
+            autocomplete="new-password"
+            data-i18n-placeholder="bk.ph"
+          />
+          <input
+            type="password"
+            id="bk-export-pass2"
+            autocomplete="new-password"
+            data-i18n-placeholder="bk.passAgain"
+          />
+          <div class="bk-form-acts">
+            <button class="btn btn-ghost btn-sm" id="bk-export-cancel" data-i18n="common.cancel"></button>
+            <button class="btn btn-primary btn-sm" id="bk-export-go" data-i18n="common.confirm"></button>
+          </div>
+        </div>
+
+        <!-- 导入：先选文件，选中了才问密码 —— 反过来会让人对着一个
+             "该填哪个文件的密码"的输入框发呆。 -->
+        <div class="row row-static">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.import"></div>
+            <div class="row-d" data-i18n="bk.importSub"></div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="bk-import-open" data-i18n="bk.pick"></button>
+        </div>
+
+        <div class="bk-form hidden" id="bk-import-form">
+          <span class="bk-file" id="bk-file"></span>
+          <input
+            type="password"
+            id="bk-import-pass"
+            autocomplete="current-password"
+            data-i18n-placeholder="bk.ph"
+          />
+          <div class="bk-form-acts">
+            <button class="btn btn-ghost btn-sm" id="bk-import-cancel" data-i18n="common.cancel"></button>
+            <button class="btn btn-primary btn-sm" id="bk-import-go" data-i18n="common.confirm"></button>
+          </div>
+        </div>
+
+        <input type="file" id="file" accept="application/json,.json" hidden />
+      </section>
+
+      <!-- ================= 危险操作 ================= -->
+      <section class="card sec danger" id="danger">
+        <div class="sec-hd">
+          <h3 data-i18n="opt.danger"></h3>
+          <p data-i18n="opt.dangerBody"></p>
+        </div>
+        <div class="danger-row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.dangerPurge"></div>
+            <div class="row-d" data-i18n="opt.dangerPurgeSub"></div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="purge-all" data-i18n="opt.run"></button>
+        </div>
+        <div class="danger-row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.dangerForm"></div>
+            <div class="row-d" data-i18n="opt.dangerFormSub"></div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="clear-form" data-i18n="opt.run"></button>
+        </div>
+        <div class="danger-row">
+          <div class="row-main">
+            <div class="row-t" data-i18n="opt.dangerAll"></div>
+            <div class="row-d" data-i18n="opt.dangerAllSub"></div>
+          </div>
+          <button class="btn btn-danger btn-sm" id="clear-all" data-i18n="opt.run"></button>
+        </div>
+      </section>
+      </section>
+
+      <!-- ================= 5 关于 ================= -->
+      <section class="grp" id="about">
+        <h2 class="grp-t" data-i18n="nav.about"></h2>
+
+      <!-- ================= 授权 ================= -->
+      <section class="card sec" id="license">
+        <div class="sec-hd">
+          <h3>
+            <span data-i18n="nav.license"></span>
+            <span class="plan" id="lic-plan"></span>
+          </h3>
+          <p data-i18n="lic.body"></p>
+        </div>
+        <div id="lic-state" class="vault-state"></div>
+        <div class="vault-form">
+          <!-- 激活之后这个输入框变成**只读的文本框**（内容就是那把码），
+               按钮变成「取消激活」—— 不再单独放一个「停用本浏览器」。
+               一个状态配一个动作，用户不用在两颗按钮之间猜哪个是"反操作"。 -->
+          <input
+            type="text"
+            id="lic-code"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            data-i18n-placeholder="lic.code"
+          />
+          <button class="btn btn-primary btn-sm" id="lic-activate" data-i18n="lic.activate"></button>
+        </div>
+        <div class="vault-actions">
+          <button class="btn btn-ghost btn-sm" id="lic-buy" data-i18n="lic.buy"></button>
+        </div>
+      </section>
+
+      <!-- ================= 能力边界 ================= -->
+      <section class="card sec" id="limits">
+        <div class="sec-hd">
+          <h3 data-i18n="lim.title"></h3>
+          <p data-i18n="lim.sub"></p>
+        </div>
+
+        <!-- 限额里的数字由 options.js 从 LICENSE_STATE 填（见 renderLicense）：
+             写死在 HTML 里的话，改 LIMITS 就得记得回来改这一行 —— 那正是最容易漏的地方。 -->
+        <div class="note" id="lim-free"></div>
+
+        <div class="cols">
+          <div class="col">
+            <h3 class="ok" data-i18n="lim.clear"></h3>
+            <ul>
+              <li data-i18n="lim.c1"></li>
+              <li data-i18n="lim.c2"></li>
+              <li data-i18n="lim.c3"></li>
+              <li data-i18n="lim.c4"></li>
+              <li data-i18n="lim.c5"></li>
+            </ul>
+          </div>
+          <div class="col">
+            <h3 class="bad" data-i18n="lim.keep"></h3>
+            <ul>
+              <li data-i18n-html="lim.k1"></li>
+              <li data-i18n-html="lim.k2"></li>
+              <li data-i18n-html="lim.k3"></li>
+              <li data-i18n="lim.k4"></li>
+              <li data-i18n="lim.k5"></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="sub-hd"><span data-i18n="lim.cliTitle"></span></div>
+        <div class="cols">
+          <div class="col">
+            <h3 class="ok" data-i18n="lim.clear"></h3>
+            <ul>
+              <li data-i18n="lim.cliC1"></li>
+              <li data-i18n="lim.cliC2"></li>
+              <li data-i18n="lim.cliC3"></li>
+            </ul>
+          </div>
+          <div class="col">
+            <h3 class="bad" data-i18n="lim.keep"></h3>
+            <ul>
+              <li data-i18n-html="lim.cliK1"></li>
+              <li data-i18n-html="lim.cliK2"></li>
+              <li data-i18n-html="lim.cliK3"></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="note" data-i18n-html="lim.note"></div>
+      </section>
+
+      <!-- ================= 更新日志 =================
+           只放**当前这一版**的摘要（和弹窗读同一份数据、走同一个渲染函数），
+           完整时间线在官网 —— 这一栏底部给一个出口。
+           条目由 options.js 的 renderChangelog() 画（版本是 h3、分组是 h4，
+           层级接在区块标题 h2 下面），模板里只留一个容器。 -->
+      <section class="card sec" id="changelog">
+        <div class="sec-hd">
+          <h3 data-i18n="nav.changelog"></h3>
+          <p data-i18n="changelog.body"></p>
+        </div>
+        <div class="log-list" id="changelog-list"></div>
+        <!-- 这一栏只放**当前这一版**；完整时间线在官网。
+             地址由 options.js 的 changelogUrl() 拼（没配就整块隐藏）。 -->
+        <p class="log-foot">
+          <a class="link hidden" id="changelog-more" target="_blank" rel="noopener noreferrer"
+             data-i18n="changelog.full"></a>
+        </p>
+      </section>
+      </section>
+
+      <!-- 页脚：上面一行是三个出口（官网 / 反馈 / 隐私政策），下面一行是
+           版本 + 「全部在本机处理」。
+           链接由 options.js 的 renderFooterLinks 按 [deploy] 注入的地址画 ——
+           一个都没配时整行不出现（空的 <nav> 会在页脚留一道多余的间距）。 -->
+      <footer class="page-ft">
+        <nav class="ft-links hidden" id="ft-links"></nav>
+        <div class="ft-meta">
+          <span><span data-i18n="app.name"></span> <span data-version></span></span>
+          <span class="faint">·</span>
+          <span class="faint" data-i18n="app.localOnly"></span>
+        </div>
+      </footer>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <!-- 单条快照的导入入口：右键菜单点「导入快照」时用它挑文件 -->
+    <input type="file" id="snap-file" accept="application/json,.json" hidden />
+
+    <!-- 通用弹窗：导出单个账号要口令、导入撞上同名快照要用户决定。
+         为什么不用 confirm()/prompt()：这里的口令要走 password 输入框（不回显），
+         而「跳过 / 覆盖 / 不再提示」是三选一，原生 confirm 只有两个按钮。 -->
+    <div class="modal hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-veil" id="modal-veil"></div>
+      <div class="modal-card">
+        <h3 class="modal-title" id="modal-title"></h3>
+        <p class="modal-body" id="modal-body"></p>
+        <div class="modal-extra" id="modal-extra"></div>
+        <div class="modal-acts" id="modal-acts"></div>
+      </div>
+    </div>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

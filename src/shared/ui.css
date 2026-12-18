@@ -1,0 +1,2230 @@
+/* 设计令牌 + 通用组件（popup / 侧边栏 / 设置页共用） */
+
+/*
+ * 主题
+ * ----
+ * 三档：auto / light / dark，由 src/shared/theme.js 在 <head> 里同步落到
+ * <html data-theme="light|dark">。CSS 只认 data-theme。
+ *
+ * 深色令牌写了两份（[data-theme="dark"] 和 prefers-color-scheme 兜底）：
+ * 纯 CSS 没有"复用一组声明"的办法，而这两条路又必须都留着 ——
+ * 前者是用户手动选深色，后者是脚本没跑起来时别把深色系统闪成白板。
+ * 改令牌时**两份要一起改**。
+ *
+ * 这一版的原则：颜色只用来表达状态，不用来分区。
+ * 之前每个功能区一套色相（靛 / 青 / 蓝 / 琥珀 / 灰蓝），扫一眼像后台报表；
+ * 现在全站只有一个强调色（靛），其余靠层级、间距和发丝线分。
+ */
+:root {
+  /* 画布比卡片暗一档，卡片是纯白 —— 分区靠这一点明度差和发丝线立住 */
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #f6f7f9;
+  --surface-3: #eef0f3;
+
+  /* 发丝线：结构分隔用它，不要用 text 色掺透明度（会发灰） */
+  --border: #e6e8ec;
+  --border-strong: #d5d8de;
+
+  --text: #101217;
+  --text-2: #565d6b;
+  --text-3: #8b929e;
+
+  /* 强调色不再是"品牌紫"，而是与正文同族的石墨。
+   * 界面本身不带色相 —— 彩色全部让给容器身份色（colors.js 那 8 个）。
+   * 靛紫是 2024–25 所有生成式界面的默认强调色，留着它，
+   * 无论别的细节做得多好，第一眼都是"套模板"。
+   * 描边、文字、底纹都走这一组。 */
+  --accent: #17181c;
+  --accent-hover: #000000;
+  --accent-weak: #f1f2f4;
+  /* 浅底上的强调色文字：直接用 --accent 在 12px 下偏硬 */
+  --accent-text: #2a2d34;
+  --accent-ink: #ffffff;
+
+  /* 实心填充单独一组。分开是因为暗色主题里"填充"必须反相成白底，
+   * 而"描边 / 文字"不能跟着变成纯白 —— 一个令牌干两件事，
+   * 深色下要么按钮白字白底，要么选中描边亮得刺眼。 */
+  --solid: #17181c;
+  --solid-hover: #000000;
+  --solid-ink: #ffffff;
+
+  /* 开关打开时的底色跟着实心组走（不再单独一个靛紫） */
+  --switch-on: #17181c;
+  /* 关掉的轨道要比 --surface-3 再深一档：白滑块压在 #eef0f3 上几乎看不出形状 */
+  --switch-off: #d3d8e0;
+  --knob: #ffffff;
+  /* 打开时滑块的颜色。轨道反相之后滑块必须跟着反相，
+     否则深色主题里白滑块压在白轨道上，开关整个消失。 */
+  --knob-on: #ffffff;
+  --knob-shadow: 0 1px 2px rgba(16, 24, 40, 0.28);
+
+  --danger: #d92d20;
+  --danger-hover: #b42318;
+  --danger-weak: #fef3f2;
+  --ok: #087443;
+  --ok-weak: #ecfdf3;
+  --warn: #b54708;
+  --warn-weak: #fffaeb;
+
+  /* 圆角只有四档（胶囊另算）。之前散着 2/3/4/5/6/7/8/9/10/12/14 十种，
+   * 相邻两档差 1px，肉眼分不出来，只会让界面显得"没对齐"。
+   * 小件（徽章）4，控件（按钮/输入）8，卡片 12，弹窗 16。 */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+
+  /* 阴影只用来表达"浮起来"，不参与分区。卡片靠发丝线，不靠投影。 */
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-md: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 12px -6px rgba(16, 24, 40, 0.1);
+  --shadow-pop: 0 16px 40px -12px rgba(16, 24, 40, 0.22), 0 2px 8px -2px rgba(16, 24, 40, 0.08);
+
+  /* ---- 景深 ----
+   * 只有三样，而且都刻意做得很浅。判据是「谁压在谁上面」，不是「这个元素重不重要」：
+   *
+   *   --inset-field  控件切进纸里（内阴影）。表单最需要它 ——
+   *                  一个只有描边的白框和一段白底，读起来是同一层。
+   *   --lift-bar     栏压在滚动内容上（外阴影，很短）。只在真的滚过去了才挂
+   *                  （见 `.is-lifted`），否则就是凭空一道影。
+   *   --surface-float 浮层底色：浅色下纸已经是纯白，深色下浮层必须比纸亮。
+   *
+   * 没有第四样。层次再加，人眼也分不出来，只会让整页发灰 —— 那正是要避免的
+   * 「视觉疲劳」：不是颜色多，是每一块都在抢注意力。
+   *
+   * 另外两样**不是**阴影，所以没做成令牌：栏退到 --bg（框）、纸留在 --surface。
+   * 这一对明度差才是整页最主要的层次来源，阴影只是它的补丁。
+   */
+  --inset-field: inset 0 1px 2px rgba(16, 24, 40, 0.05);
+  --lift-bar: 0 10px 16px -12px rgba(16, 24, 40, 0.3);
+
+  /* 浮层（菜单 / 弹窗）的底色。浅色下纸已经是纯白，浮层没得更白，
+     靠投影和描边就够了；深色下纸是 #14161a，浮层必须比纸**亮**才像浮起来。 */
+  --surface-float: #ffffff;
+
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /*
+   * 字号只有六级，全部走令牌。
+   * 之前 14px 以下散着 7.5 / 9 / 10 / 10.5 / 11 / 11.5 / 12 / 12.5 八种，
+   * 半像素是"一点点调出来"的痕迹 —— 用户说不出哪里不对，但会觉得不够整齐。
+   * 高端感来自少数几个果断的决定被反复执行，不是每处都刚好合眼。
+   * 6 级已经够用：徽章 / 次要 / 正文 / 小标题 / 大标题 / 数字。
+   */
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 15px;
+  --fs-lg: 19px;
+  --fs-xl: 22px;
+
+  /* 起步快、尾巴长，停下来几乎没有回弹 */
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0b0c0f;
+  --surface: #14161a;
+  --surface-2: #191c21;
+  --surface-3: #22262d;
+
+  --border: #23262d;
+  --border-strong: #333840;
+
+  --text: #f1f3f7;
+  --text-2: #a4abb8;
+  --text-3: #6f7684;
+
+  /* 深色下"描边 / 文字"是浅灰而不是纯白：纯白描边在深底上会发亮到刺眼 */
+  --accent: #dfe3ea;
+  --accent-hover: #ffffff;
+  --accent-weak: #262a31;
+  --accent-text: #cfd4dd;
+
+  /* 实心组反相：白底深字 */
+  --solid: #f1f3f7;
+  --solid-hover: #ffffff;
+  --solid-ink: #0b0c0f;
+
+  --switch-on: #f1f3f7;
+  /* 关掉的轨道比原来亮一档：原来那个几乎和背景同色，
+     白滑块浮在上面，反被读成"开着" */
+  --switch-off: #393d45;
+  --knob: #ffffff;
+  --knob-on: #17181c;
+  --knob-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+
+  --danger: #f97066;
+  --danger-hover: #fda29b;
+  --danger-weak: #2a1614;
+  --ok: #4ade80;
+  --ok-weak: #10231a;
+  --warn: #fdb022;
+  --warn-weak: #241c10;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 16px -8px rgba(0, 0, 0, 0.6);
+  --shadow-pop: 0 20px 48px -12px rgba(0, 0, 0, 0.8), 0 2px 8px -2px rgba(0, 0, 0, 0.5);
+
+  /* 景深三样（浅色那份有完整注释）。深色下"凹"靠加深、"浮"靠提亮，
+     所以内阴影用纯黑、外阴影也用纯黑 —— 深色界面里阴影只有变暗这一条路。 */
+  --inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  --lift-bar: 0 10px 16px -12px rgba(0, 0, 0, 0.75);
+  --surface-float: #1c2026;
+
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+
+  color-scheme: dark;
+}
+
+/* 脚本没跑起来时的兜底：只覆盖最显眼的几个，别让深色系统看到白板 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    --bg: #0b0c0f;
+    --surface: #14161a;
+    --surface-2: #191c21;
+    --surface-3: #22262d;
+    --border: #23262d;
+    --border-strong: #333840;
+    --text: #f1f3f7;
+    --text-2: #a4abb8;
+    --text-3: #6f7684;
+    --accent: #dfe3ea;
+    --accent-hover: #ffffff;
+    --accent-weak: #262a31;
+    --accent-text: #cfd4dd;
+    --solid: #f1f3f7;
+    --solid-hover: #ffffff;
+    --solid-ink: #0b0c0f;
+    --switch-on: #f1f3f7;
+    --switch-off: #393d45;
+    --knob: #ffffff;
+    --knob-on: #17181c;
+    --knob-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    --danger: #f97066;
+    --danger-hover: #fda29b;
+    --danger-weak: #2a1614;
+    --ok: #4ade80;
+    --ok-weak: #10231a;
+    --warn: #fdb022;
+    --warn-weak: #241c10;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 16px -8px rgba(0, 0, 0, 0.6);
+    --shadow-pop: 0 20px 48px -12px rgba(0, 0, 0, 0.8), 0 2px 8px -2px rgba(0, 0, 0, 0.5);
+    --inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+    --lift-bar: 0 10px 16px -12px rgba(0, 0, 0, 0.75);
+    --surface-float: #1c2026;
+    --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: inherit;
+}
+
+/*
+ * 输入框是**凹**的，不是平的。
+ *
+ * 原来只有一圈描边的白框：白框压在白纸上，除了那条线没有任何东西说明
+ * "这里可以打字"。改成 --surface-2 + 一道 1px 内阴影 —— 纸被切进去一小块，
+ * 光从左上来，切口上缘比下缘暗。这是整个界面里最便宜、也最不会看累的景深：
+ * 没有模糊、没有投影，只有 4% 的明度和 1px 的暗边。
+ *
+ * 内阴影用 --inset-field 而不是写死，是因为深色主题下"凹"要改成纯黑加深。
+ */
+input[type="text"],
+input[type="password"] {
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  box-shadow: var(--inset-field);
+  color: var(--text);
+  outline: none;
+  transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
+}
+
+input[type="text"]::placeholder,
+input[type="password"]::placeholder {
+  color: var(--text-3);
+}
+
+input[type="text"]:hover:not(:focus),
+input[type="password"]:hover:not(:focus) {
+  border-color: var(--border-strong);
+}
+
+/* 聚焦时那一块从纸里"抬"回纸面：底色变白 + 保留内阴影 + 外圈光环。
+   只加光环的话，切口在聚焦瞬间会消失，看起来像跳了一下。 */
+input[type="text"]:focus,
+input[type="password"]:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: var(--inset-field), var(--ring);
+}
+
+/*
+ * 下拉框（「浏览器 UA」、设置页的自动切号）。
+ * 用自定义箭头而不是系统样式：系统 select 在亮/暗两种主题下高度和圆角都不一样，
+ * 和旁边的开关对不齐。箭头是 data URI 里的固定灰，两套主题下都读得出来。
+ */
+.sel {
+  appearance: none;
+  -webkit-appearance: none;
+  flex-shrink: 0;
+  height: 28px;
+  max-width: 148px;
+  padding: 0 22px 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  /* 和输入框同一档凹：它也是"从这里选一个"，不是纸的一部分 */
+  background-color: var(--surface-2);
+  box-shadow: var(--inset-field);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'><path d='M2.2 4l2.8 2.8L7.8 4' fill='none' stroke='%238b929e' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+
+.sel:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.sel:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sel:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  background-color: var(--surface);
+  box-shadow: var(--inset-field), var(--ring);
+}
+
+/* ---------- 按钮 ---------- */
+
+/*
+ * 高度只有两档：32（默认）和 26（小）。
+ * 之前 34/28/27/24 混着用，一行里三个控件永远对不齐 —— 这是"看着不精致"
+ * 最容易被忽略的来源。
+ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  font-size: var(--fs-sm);
+  letter-spacing: -0.002em;
+  transition: background 0.14s var(--ease-out), border-color 0.14s, color 0.14s,
+    box-shadow 0.14s, transform 0.08s;
+  white-space: nowrap;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* 主按钮是页面上唯一的"高音"：实色，不打渐变。
+   渐变按钮在浅色底上会显得像 2016 年的营销页。 */
+.btn-primary {
+  background: var(--solid);
+  color: var(--solid-ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--solid-hover);
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+}
+
+.btn-ghost {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.btn-sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: var(--fs-xs);
+  border-radius: var(--radius-sm);
+}
+
+/* ---------- 开关 ---------- */
+
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.switch input {
+  position: relative;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--switch-off);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.18s var(--ease-out), border-color 0.18s;
+}
+
+.switch input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--knob);
+  box-shadow: var(--knob-shadow);
+  transition: transform 0.2s var(--ease-out);
+}
+
+/* 打开时不再加一圈光晕：光晕在浅色底上会糊成一团，看着像发光贴纸 */
+.switch input:checked {
+  background: var(--switch-on);
+  border-color: var(--switch-on);
+}
+
+.switch input:checked::after {
+  transform: translateX(14px);
+  background: var(--knob-on);
+}
+
+.switch input:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/*
+ * 关掉的开关必须看起来就是关掉的。
+ * 自定义容器里「自动清理」是禁用的，但外观和可用时一模一样，
+ * 点下去什么都不发生 —— 用户只能得出"这个开关坏了"。
+ */
+.switch input:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  background: var(--switch-off);
+  border-color: transparent;
+}
+
+.switch input:disabled:checked {
+  background: var(--switch-on);
+  border-color: var(--switch-on);
+  opacity: 0.5;
+}
+
+.tg:has(input:disabled) {
+  cursor: default;
+}
+
+/* ---------- 行内图标按钮 ---------- */
+
+/*
+ * 图标按钮（popup 头部 + 快照行操作）。
+ * 26px 方形热区、默认只有图标，悬浮才出现底色 —— 一行放四个也不显挤。
+ */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-3);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.icon-btn svg {
+  display: block;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.icon-btn.danger:hover:not(:disabled) {
+  background: var(--danger-weak);
+  color: var(--danger);
+  border-color: transparent;
+}
+
+/*
+ * 待确认：图标旁边长出「删除？」两个字。
+ *
+ * 原来只把图标染红 —— 26px 的方块变个色，用户根本看不出"它已经在等我确认"，
+ * 报上来就是"删除按钮点了没反应"。加字之后这一步是**看得见的**确认，
+ * 但仍然只有一步、不弹窗（弹 confirm 会把 popup 关掉）。
+ */
+.icon-btn.danger.armed {
+  background: var(--danger-weak);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+  gap: 4px;
+  padding: 0 7px;
+  min-width: 0;
+}
+
+.icon-btn.danger.armed::after {
+  content: attr(data-armed);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* 不可用的图标按钮（忙碌 / 由上层禁用）：仍然占位，否则一行会突然变短 */
+.icon-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-3);
+}
+
+/* 忙碌态只压暗，不动内容 —— 图标按钮里放的是 svg，换成文字就回不来了 */
+.icon-btn.is-busy {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.ava {
+  position: relative;
+}
+
+/* ---------- 分区 ---------- */
+
+/*
+ * 「分区」= 一行小标签 + 一条发丝线。没有卡片。
+ *
+ * 三代目：彩色标题条卡片 → 灰标签 + 白卡片 → 整页一张纸。
+ * 灰底上摆几张白卡是后台模板的语言，页面看起来像个看板；
+ * 一张纸上的分栏才是文档、是工具。内容本身没有层级差别，就不该给它画边框。
+ * 卡片只留给真正浮起来的东西：菜单、弹窗、提示条。
+ *
+ * 结构没变（.zone > .zone-hd + .zone-bd），所以页面 HTML 不用跟着改。
+ * 横向留白统一走 --gut（popup 14px / 侧边栏 16px）：标题、行、筛选框共用一条线，
+ * 不然会像现在这样标题在 3px、内容在 12px、行在 12px，三处对不齐。
+ */
+.zone {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* 分隔线画在 .zone 上而不是 .zone-bd 上：线要跨满整页宽（含两侧留白），
+   而行/卡片的悬停底色只在内容区里。 */
+.zone + .zone {
+  border-top: 1px solid var(--border);
+}
+
+.zone-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 13px var(--gut, 14px) 3px;
+  background: none;
+  border: 0;
+}
+
+/* 分区图标不再画：地球 / 图层 / 滑杆只是把标题又说了一遍，
+   还白占 19px 左边距，让下面所有内容都比标题右移一截。 */
+.zone-ic {
+  display: none;
+}
+
+/* 小标签，不是标题：11px + 字距，靠大小和字距说明"这是一栏"，不靠粗细喊 */
+.zone-t {
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
+.zone-n {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 分区标题行右端的胶囊（如「未托管」）：贴着右边缘，不跟标题挤在一起 */
+.zone-hd .chip {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* 标签行右边的动作（如「＋ 自定义容器」）：低调的强调色文字按钮，
+   不再是紫色实心块 —— 它会和页面里唯一的主按钮抢戏。 */
+.zone-act {
+  margin-left: 8px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--accent-text);
+  background: var(--accent-weak);
+  box-shadow: none;
+}
+
+.zone-act:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.zone-bd {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  padding: 0;
+}
+
+/* 需要内边距的分区（账号块这类），显式加这个类 */
+.zone-bd-pad {
+  padding: 11px var(--gut, 14px) 13px;
+}
+
+/* ---------- 其它 ---------- */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+.chip::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  /* 默认跟着文字色（中性）；页面会把当前容器的颜色塞进 --chip-dot，
+     让这个点、卡片上的圆点、扩展徽标是同一个色。 */
+  background: var(--chip-dot, currentColor);
+  opacity: 0.8;
+}
+
+.chip-on {
+  background: var(--accent-weak);
+  color: var(--accent-text);
+}
+
+.chip-off {
+  background: var(--warn-weak);
+  color: var(--warn);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+/* ---------- 账号块（popup / 侧边栏共用） ---------- */
+
+.acct {
+  display: block;
+}
+
+.ava {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  /*
+   * 底色 = 容器色的 16% 淡染，字用正文色（跟着亮/暗主题自己翻）。
+   *
+   * 原来是 hsl(由快照 id 哈希出的色相, 40%, 46%) 的实心块 —— 六条快照就是
+   * 六个互不相干的饱和色块，而它们唯一要表达的信息是"这个号属于哪个容器"。
+   * 随机色相不携带任何含义，只会跟容器圆点抢注意力。
+   * 实心块另有一个硬伤：黄 / 橙底上压白字只有 2:1，读不出来。
+   *
+   * 淡染 + 深字的组合对八个容器色都成立，也顺带让同一容器的号看起来是一家人。
+   */
+  color: var(--text);
+  background: color-mix(in srgb, var(--ava, var(--text-2)) 16%, transparent);
+  flex-shrink: 0;
+}
+
+.ava.idle {
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+
+.acct-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.acct-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: -0.008em;
+}
+
+.acct-sub {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  margin-top: 1px;
+  /*
+   * 最多两行。空态下这一行是一整句话（"登录后点『保存快照』存下这个号"），
+   * 截成一行正好切在"点保存快照"前面 —— 最该说的那半句被吃掉了。
+   * 两行之外再截：超长邮箱不该把账号块撑高。
+   */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+/* 登出是可逆操作（快照还在），不该常驻一个红色按钮 */
+.logout-btn {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.logout-btn:hover:not(:disabled) {
+  background: var(--danger-weak);
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+  color: var(--danger);
+}
+
+.logout-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.logout-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ---------- 开关行（popup / 侧边栏共用） ---------- */
+
+.tg {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.14s;
+}
+
+.tg:hover {
+  background: var(--surface-2);
+}
+
+/*
+ * 带下拉框的那一行不是开关：点标签文字不该有任何动作。
+ *
+ * 排成两行（说明在上、控件在下），而不是挤在一行。
+ * 一行里放「说明 + 下拉框」在 386px 的 popup 里根本放不下：控件被
+ * max-width:148px 卡住，长选项就被裁成「Don't change (brow」「Direct (no pr」。
+ * 控件独占一行之后能拿到整行宽度，也就不用再截了。
+ */
+.tg-field {
+  cursor: default;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+/* 控件在这一行里撑满：宽度由行决定，不再由 max-width 决定 */
+.tg-field > .sel {
+  width: 100%;
+  max-width: none;
+}
+
+.tg-field:hover {
+  background: none;
+}
+
+.tg-txt {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tg-sub {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  font-weight: 400;
+  line-height: 1.5;
+  margin-top: 2px;
+}
+
+/* 「下拉框 + 管理」这一组：下拉框吃掉剩下的宽度，按钮留在右端 */
+.proxy-pick {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.proxy-pick .sel {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+
+/* 开关列表贴着分区边缘排，分隔线拉满整宽 */
+.zone-bd-flush {
+  padding: 0;
+}
+
+.zone-bd-flush .tg {
+  padding: 10px var(--gut, 14px);
+}
+
+.zone-bd-flush .tg + .tg {
+  border-top: 1px solid var(--border);
+}
+
+/*
+ * 空态不用虚线框：虚线是"占位"的语言，会让整块看起来没做完。
+ * 一个淡图标 + 一句灰字 + 足够的留白就够了。
+ */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 26px 18px;
+  text-align: center;
+  font-size: var(--fs-xs);
+  line-height: 1.65;
+  color: var(--text-3);
+}
+
+.empty svg {
+  color: var(--text-3);
+  opacity: 0.7;
+}
+
+/* ---------- 快照行（popup / 侧边栏共用） ---------- */
+
+.profiles {
+  display: flex;
+  flex-direction: column;
+}
+
+.prof {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px var(--gut, 14px);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  transition: background 0.14s;
+}
+
+.prof + .prof {
+  border-top: 1px solid var(--border);
+}
+
+.prof:hover {
+  background: var(--surface-2);
+}
+
+/* 「使用中」那一行：只留一层 4% 的底色。
+   原来左边还有一条 2px 的强调色竖线，现在整页左边缘已经有容器色的签名边了 ——
+   两竖条并排只会互相打架，而且行内本来就有「使用中」标签在说话。 */
+.prof.active {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.prof .ava {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-2xs);
+}
+
+.prof-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.prof-name {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prof-meta {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 1px;
+}
+
+.prof-actions {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex-shrink: 0;
+}
+
+.prof-actions .icon-btn {
+  height: 24px;
+  min-width: 24px;
+  border-radius: var(--radius-sm);
+}
+
+.ava-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* 主按钮 + 「新建快照」并排：主按钮吃满，副按钮不换行 */
+.cap-row {
+  display: flex;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.cap-row .btn {
+  height: 30px;
+}
+
+.cap-row .btn-primary {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cap-row .btn-ghost {
+  flex: 0 0 auto;
+  padding: 0 10px;
+}
+
+/* ---------- 浮层编辑器（改名 / 命名快照） ---------- */
+
+.editor {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(9, 11, 17, 0.42);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.editor-card {
+  width: 100%;
+  max-width: 320px;
+  padding: 15px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+}
+
+.editor-title {
+  margin-bottom: 10px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: -0.008em;
+}
+
+.editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+/* ---------- 锚定小菜单（「带入」这类"再问一句"的动作） ---------- */
+
+/*
+ * 遮罩：接住"点外面就关"，同时把底下的界面**压暗一点点**。
+ *
+ * 不是模态（不做模糊、不做全黑），只是让菜单从背景里浮出来一层 ——
+ * 菜单只有 232px 宽，不压暗时它和下面的卡片长得一样平，眼睛得先找一遍。
+ * 层级要高于推进视图（20）和浮层编辑器（30），低于 toast（70）：
+ * 出错提示不能被菜单盖住。
+ */
+.menu-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 34;
+  background: rgba(9, 11, 17, 0.18);
+  animation: veil-in 0.12s var(--ease-out);
+}
+
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/*
+ * 气泡的尾巴：一个 10px 方块转 45°，clip-path 只留下伸到菜单外面的那一半。
+ *
+ * 为什么是独立节点而不是 `.menu::before`：`.menu` 有 `overflow: auto`
+ * （max-height 之外要能滚），伪元素会被裁在盒子里，一颗都露不出来。
+ *
+ * 为什么层级在菜单**之上**：露出来的那半是三角形，底边正好落在菜单的上边缘；
+ * 在下面的话菜单的 1px 边框会横着切过尾巴根部。在上面则各自画各自的一段。
+ * 只有上/左两条边框，另外两条被 clip 掉了 —— 转过去正好是那个 V。
+ */
+.menu-tail {
+  position: fixed;
+  z-index: 36;
+  width: 10px;
+  height: 10px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  transform: rotate(45deg);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 菜单翻到锚点上方时，尾巴朝下 —— 同一个三角形转 225° */
+.menu-tail.is-down {
+  transform: rotate(225deg);
+}
+
+.menu-tail.is-in {
+  opacity: 1;
+}
+
+.menu {
+  position: fixed;
+  z-index: 35;
+  width: 232px;
+  max-height: 268px;
+  overflow: auto;
+  padding: 4px;
+  border-radius: var(--radius);
+  /* 浮层是唯一允许"比纸更亮 + 强投影 + 深一档描边"的东西 ——
+     它真的离开了纸面。这三样缺一个，它就会读成"纸上画了个框"。 */
+  background: var(--surface-float);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+}
+
+/* 位置由 JS 算完才显形：先显形会先在左上角闪一下 */
+.menu.is-in {
+  opacity: 1;
+  animation: menu-in 0.12s var(--ease-out);
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.menu-hd {
+  padding: 6px 9px 5px;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  color: var(--text);
+}
+
+/*
+ * 带图标的一项：图标固定占 14px 一列，文字吃掉剩下的宽度。
+ *
+ * 第二列写 `minmax(0, 1fr)` 而不是 `1fr`：grid 项的 min-width 默认是 auto，
+ * 长名字会把 232px 的菜单撑开（.menu 是定宽，撑开就多一条横向滚动条）。
+ * 只在**有图标**时切换成 grid —— 没图标的项整行从左边起，不留一条空列。
+ */
+.menu-item.has-icon {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+}
+
+.menu-item-i {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  /* 图标比文字浅一档：它是"这行是干什么的"的提示，不是内容本身 */
+  color: var(--text-2);
+}
+
+/*
+ * 色块：和图标同一列，但画成一个实心圆点。
+ *
+ * 10px 而不是撑满 14px —— 圆点在 14px 的格子里会显得比旁边的线性图标重，
+ * 而它只是"这行是哪个颜色"，不是这一行的主题。留一圈白边（用 ring 画）
+ * 是为了让浅色（黄/橙）在白底菜单上也有边界。
+ */
+.menu-item-sw {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 8%);
+}
+
+/* 小字（hint）跟在文字下面，不占图标那一列 */
+.menu-item.has-icon .menu-item-s {
+  grid-column: 2;
+}
+
+/*
+ * 有下一层的项：右端多一列放「›」。
+ *
+ * 两套列模板，取决于这一项左边有没有图标 —— 和 `.has-icon` 那套是同一个理由
+ * （没图标的项整行从左边起，不留一条空列）。`minmax(0, 1fr)` 仍然必须，
+ * 否则长文案会把定宽 232px 的菜单撑出一条横向滚动条。
+ */
+.menu-item.has-sub {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 12px;
+  column-gap: 8px;
+  align-items: center;
+}
+
+.menu-item.has-icon.has-sub {
+  grid-template-columns: 14px minmax(0, 1fr) 12px;
+}
+
+.menu-item-c {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  /* 比文字浅一档：它是"这里还有东西"的提示，不是这一行的内容 */
+  color: var(--text-3);
+}
+
+/*
+ * 位置全部写死，不靠自动排列。
+ *
+ * 自动排列在"图标 + 文字 + 小字 + ›"这一种组合上会把 › 挤到第二行 ——
+ * 小字先占了第三格，› 只好换行，于是那一项比别的项高一截。
+ * 行也一起指定：小字永远在第二行，› 永远在第一行右端。
+ */
+.menu-item.has-sub .menu-item-c {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.menu-item.has-icon.has-sub .menu-item-c {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.menu-item.has-sub .menu-item-s {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.menu-item.has-icon.has-sub .menu-item-s {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.menu-item:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+/*
+ * 菜单项的文字那一格。
+ *
+ * 是 flex 而不是 block：后面可能跟着一枚 PRO 标记，两者要一起排、并且
+ * **只让文字被截断**。写成 block 的话 `text-overflow` 会把标记一起吃掉
+ * （标记是行内盒，跟着超出的部分被裁掉）。
+ */
+.menu-item-t {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  letter-spacing: -0.004em;
+  /* 一项永远只占一行：菜单高度必须可预期，换行会让下面几项跟着往下跳 */
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/*
+ * 真正被省略号截断的是这一层；PRO 标记是它的兄弟，`flex-shrink: 0` 保它不被挤掉。
+ *
+ * `flex: 1 1 auto` 不是为了撑满，是为了让这一层的宽度**变成确定值**：里面那句
+ * `.menu-item-n` 用 `max-width: calc(100% - 84px)` 限宽，百分比要有确定的参照物
+ * 才解得出来 —— 宽度随内容缩来缩去时，浏览器只能当它不存在，名字就再也不截断了。
+ *
+ * 代价：这一层的宽度是"整列减去 PRO 标记"。所以**要 PRO 的那几项用整句文案，
+ * 别拆段** —— 拆段时那 84px 的余量被标记吃掉，句尾那几个动作词会跟着被截掉。
+ * 现在两处 PRO 项（选快照站点 / 带上当前状态）都是整句，用不着为它加特例。
+ */
+.menu-item-x {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 句子里那个变量（容器名）。
+ *
+ * 名字最长 40 字，一行放不下 —— 但该被截掉的是名字，不是动作：
+ * 用户是来选"仅打开 / 带上状态"的，动作看不见就等于没得选。
+ * 所以只给名字一档上限，前后那两句固定词留够 84px 不动
+ * （'在 ' + ' 仅打开网址' 和 '带上 ' + ' 状态打开' 在 12.5px 下都约 83px）。
+ * 用 calc(100% - …) 而不是写死像素：菜单变宽变窄，名字跟着伸缩。
+ *
+ * 比正文浅一档就够：它要和正文分开，但不是次要信息 ——
+ * 再浅一档（text-3）在暗色下就糊成背景了。
+ */
+.menu-item-n {
+  display: inline-block;
+  max-width: calc(100% - 84px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* inline-block 一旦 overflow 不是 visible，基线就落到盒底，得自己压回文字底边 */
+  vertical-align: bottom;
+  color: var(--text-2);
+}
+
+.menu-item-s {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.menu-item:disabled .menu-item-t {
+  color: var(--text-2);
+}
+
+/* ---------- Toast ---------- */
+
+/*
+ * 压在弹窗之上（设置页的 .modal 是 60）：导出 / 导入的口令校验是在弹窗里
+ * 失败的，提示条要是被遮罩盖住，用户看到的就是"点了没反应"。
+ */
+.toast {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  z-index: 70;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #16181d;
+  color: #f4f5f8;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity 0.18s var(--ease-out), transform 0.18s var(--ease-out);
+}
+
+/*
+ * 文案和动作并排：动作贴右端，文案自己占剩下的宽度并换行。
+ * 提示条本身 `pointer-events: none`（否则会挡住底下那颗刚点过的按钮），
+ * 所以动作按钮要单独把事件收回来 —— 少了这一句，按钮看得见、点不动。
+ */
+.toast-t {
+  display: inline;
+}
+
+.toast-act {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 10px;
+  padding: 2px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+  vertical-align: baseline;
+}
+
+.toast-act:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* ---------- 档位标记：功能名后的 PRO ---------- */
+
+/*
+ * 这里曾经有三样东西，现在都没了：压在 logo 角上的 FREE / PRO 角标
+ * （塞在 22–30px 的图标角上只能做到 7.5px，绿字压绿底，读不出来），
+ * 以及 `.logo` 那层定位壳（三张页面都不再画品牌图标了 ——
+ * 设置页页头那一颗 44px 的靛蓝方块是全站唯一的饱和色，和"彩色只属于容器"相抵）。
+ * 档位信息现在只出现在两处：功能名后的 PRO 标记，和设置页的授权区。
+ */
+
+/* ---------- PRO 标注 ---------- */
+
+/*
+ * 付费功能的名字右上角那个小「PRO」。
+ *
+ * 为什么放在名字右上角而不是前面：前面是"这个功能叫什么"，后面才是"它要不要钱"；
+ * 挤在句首会把一句话的阅读顺序打断（「PRO 临近 Tab」读起来像"PRO 的临近 Tab"）。
+ * 字号比正文小两档、字重 600、描边不填色 —— 它是个标记，不是按钮。
+ *
+ * 没解锁时标记后面多一把锁（见 .pro-tag-lock），解锁后只有「PRO」两个字。
+ * 用 inline-flex 而不是 inline-block：锁是 SVG，得和文字垂直居中对齐。
+ */
+.pro-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-inline-start: 5px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--text-2) 34%, transparent);
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+  vertical-align: super;
+  /* 灰而不是强调色：强调色现在是石墨，实心描边的 PRO 会被读成按钮。
+     锁定标记该是"安静但看得清"，不是第二个行动点。 */
+  color: var(--text-2);
+}
+
+/*
+ * 锁：只有没解锁时才出现。
+ *
+ * `data-plan` 还没落下来时也先不画 —— 晚半帧出现一把锁，
+ * 好过让已经付费的人先看到"你是锁着的"。方向交给 inline-start，
+ * 阿拉伯语那种从右往左的界面会自动把它放到「PRO」的左边。
+ */
+.pro-tag-lock {
+  display: none;
+  margin-inline-start: 2px;
+  flex-shrink: 0;
+}
+
+:root[data-plan="free"] .pro-tag-lock {
+  display: block;
+}
+
+/* 名字和 PRO 标记排一行：`.tg-txt` / `.row-t` 是块级，标签会掉到下一行 */
+.tg-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.tg-name .pro-tag {
+  margin-inline-start: 2px;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.toast.err {
+  background: #7a271a;
+}
+
+:root[data-theme="dark"] .toast {
+  background: #2b3038;
+  color: #eef0f5;
+}
+
+:root[data-theme="dark"] .toast.err {
+  background: #4b1d18;
+}
+
+/* ---------- iOS 风格推进转场（popup / sidepanel 共用） ---------- */
+
+/*
+ * 详情界面从右侧推入，底层页面同时左移、压暗 —— iOS 导航栈 push 的那一下。
+ *
+ * 状态全在类名里（.is-open / .is-pushed），JS 只在跟手拖动时写内联样式，
+ * 松手后清掉内联样式，让 CSS 过渡把剩下的路走完。
+ */
+
+.push-shell {
+  /* 底层页面左移多少 —— 拖动时 JS 也读这个值，别在两边各写一个数字然后走偏 */
+  --push: 26%;
+  transition: transform 0.42s var(--ease-ios);
+}
+
+.push-shell.is-pushed {
+  transform: translateX(calc(-1 * var(--push)));
+}
+
+/* ---------- 容器色的签名边 ---------- */
+
+/*
+ * 3px，贯穿整个窗口左边缘，颜色 = 当前容器的颜色。popup 和侧边栏共用。
+ *
+ * 它不是为了好看，是为了**被余光读到**：不用去读「正在 容器 2 中」，
+ * 扫一眼边就知道自己在哪个号里。
+ *
+ * 为什么它不算装饰：Chrome 的标签组本来就用这套颜色说话，这条边是把
+ * 同一句话说完整。换成任何一个没有"容器"概念的产品，它都不成立。
+ *
+ * 全站彩色只留它 + 一颗 6px 圆点：不要给卡片描边、不要给容器名上色、
+ * 不要给头像再套一圈色环。签名的力量来自只有一处。
+ *
+ * 类挂在 <body> 上，**不能**挂在 .push-shell 上：
+ *   - .is-pushed 会给它加 transform，而 transform 会建立包含块 ——
+ *     position:fixed 于是退化成相对那一层定位，色带跟着内容左移；
+ *   - 更糟的是它同时建立层叠上下文，色带会被 z-index:20 的推入视图盖住。
+ * 挂在 body 上，它就是相对视口钉住的，推入视图盖上来时也还在。
+ */
+.shell-rail::before {
+  content: "";
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--rail, var(--border-strong));
+  z-index: 30;
+}
+
+/* 与左边那条边同色的小点：把"这条边代表哪个容器"说破 */
+.rail-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rail, var(--text-3));
+  flex-shrink: 0;
+}
+
+/* 压在底层页面上的暗色层：动画期间才看得见（打开后视图会把整屏盖住）。 */
+.view-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  background: rgba(9, 11, 17, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.42s var(--ease-ios);
+}
+
+.view-veil.is-open {
+  opacity: 1;
+}
+
+.view {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  /* 推入的视图也是同一张纸（以前是灰底，因为它底下的页面是灰的） */
+  background: var(--surface);
+  box-shadow: -22px 0 48px -26px rgba(16, 24, 40, 0.4);
+  transform: translateX(100%);
+  visibility: hidden;
+  /* 收起时等动画播完再切 visibility，否则没有退场 */
+  transition:
+    transform 0.42s var(--ease-ios),
+    visibility 0s linear 0.42s;
+  /* 只把纵向手势交给浏览器，横向留给"从左边缘右滑返回" */
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+.view.is-open {
+  transform: translateX(0);
+  visibility: visible;
+  transition:
+    transform 0.42s var(--ease-ios),
+    visibility 0s;
+}
+
+/* 跟手拖动期间必须关掉过渡，否则手指和面板会互相打架 */
+.view.is-dragging {
+  transition: none;
+}
+
+/* 打开时焦点落在视图容器上（Tab 的第一站才是返回键），容器本身不画焦点环 */
+.view:focus {
+  outline: none;
+}
+
+/*
+ * 视图标题栏：返回键 + 标题。
+ *
+ * 底色是实色而不是磨砂 —— 整页已经是一张纸，磨砂会在滚动时透出下面的字，
+ * 看起来像蒙了一层脏。
+ * 左边距减掉返回键自身的 4px 内边距，让 ‹ 正好落在分区的留白线上。
+ *
+ * 颜色和 popup / 侧边栏的头部一致（--bg）：**栏是框，纸是内容**。
+ * 推入视图的标题栏原来是白的，于是推入之后底色从灰变白再变灰，
+ * 看着像换了个产品；统一成同一个"框"色之后，层次是"框—纸—框"，一眼就读得懂。
+ */
+.view-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px var(--gut, 12px) 8px calc(var(--gut, 12px) - 4px);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+/*
+ * 栏的投影只在**滚动之后**出现。
+ *
+ * 常驻一道影是假的：滚到顶时栏下面什么都没有，那道影就落在第一行字上，
+ * 看起来像脏。`.is-lifted` 由 shared/scroll-shadow.js 在 scrollTop > 2 时挂上 ——
+ * 于是这道影成了一个准确的信息："现在有内容在下面"。
+ *
+ * 四条栏共用一条规则，是因为它们说的是同一件事；分别写在各自的文件里
+ * 迟早会有一条被漏掉，然后那一页就永远没有影（或者永远有）。
+ */
+.hd.is-lifted,
+.sp-hd.is-lifted,
+.view-hd.is-lifted,
+.nav.is-lifted {
+  box-shadow: var(--lift-bar);
+}
+
+.view-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 8px 0 4px;
+  border-radius: var(--radius-sm);
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  transition: background 0.14s;
+}
+
+.view-back:hover {
+  background: var(--accent-weak);
+}
+
+.view-back:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.view-back .chev {
+  font-size: var(--fs-md);
+  line-height: 1;
+  transform: translateY(-0.5px);
+}
+
+.view-hd-txt {
+  flex: 1;
+  min-width: 0;
+}
+
+.view-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.view-sub {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 视图内容区：分区自己带留白（--gut），所以这里只留底部一点余量。
+   gap 必须是 0 —— 有 gap 时分隔线会变成一段段悬空的横杠。 */
+.view-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 0 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .push-shell,
+  .view,
+  .view-veil {
+    transition: none;
+  }
+}
+
+/* ---------- 账号卡：登出选项（popup / sidepanel 共用） ---------- */
+
+.acct-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/*
+ * 点「登出」就地展开两个选项，不弹窗、不二次确认。
+ * 用 max-height 而不是 grid-template-rows 0fr→1fr：后者在"高度由内容撑开"的
+ * 容器里 Chrome 会算成 0（实测过），展开不动。这里内容高度是固定的
+ * （两个 28px 按钮），max-height 给 42px 足够，也不会切到按钮。
+ */
+.acct-more {
+  max-height: 0;
+  margin-top: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition:
+    max-height 0.34s var(--ease-ios),
+    margin-top 0.34s var(--ease-ios),
+    opacity 0.2s ease;
+}
+
+.acct-more.is-open {
+  max-height: 42px;
+  margin-top: 10px;
+  opacity: 1;
+}
+
+.acct-more-in {
+  display: flex;
+  gap: 6px;
+}
+
+.logout-opt {
+  flex: 1;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.logout-opt:hover {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.logout-opt.primary {
+  background: var(--solid);
+  border-color: var(--solid);
+  color: var(--solid-ink);
+}
+
+.logout-opt.primary:hover {
+  background: var(--solid-hover);
+}
+
+.logout-btn.is-open {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+/* ---------- 快照标题即切换入口（popup / sidepanel 共用） ---------- */
+
+/*
+ * 快照列表里不再单独放「切」按钮：标题整行就是入口。
+ * 当前快照那一张不是按钮 —— 它本来就在用，再点一次没有意义。
+ */
+.prof-hit {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.prof-hit:hover .prof-name {
+  color: var(--accent-text);
+}
+
+.prof-hit:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.prof-hit.is-busy {
+  opacity: 0.45;
+}
+
+.prof-hit:disabled {
+  cursor: default;
+}
+
+/*
+ * 快照行第一行：标题（切换入口）。
+ * 引用数 chip 已经删掉 —— 快照从属于容器，"几个容器在用它"恒为 1。
+ */
+.prof-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.prof-head .prof-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* ---------- 容器列表（popup / sidepanel 共用） ---------- */
+
+/*
+ * 一组容器 = 一张卡片里的若干行，不是"一叠小卡片"。
+ * 每张卡都带描边 + 投影 + 内部分隔线，三层边界叠在一起，
+ * 列表一长就像一张没对齐的表单。
+ */
+.session-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.sess-card {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transition: background 0.14s;
+}
+
+.sess-card + .sess-card {
+  border-top: 1px solid var(--border);
+}
+
+.sess-card:hover {
+  background: var(--surface-2);
+}
+
+/*
+ * 当前容器：只留极淡的底 + 「Current」标签。
+ *
+ * 这里原来左边还有一道 2px 的强调色竖线（上下各内缩 8px）。整页左边缘现在
+ * 已经有容器色的签名边了，两道竖条并排只会互相打架；而且行内本来就有标签在说话。
+ */
+.sess-card.active {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.sess-card.active:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+/*
+ * 「⋮」菜单开着时，这一行描边高亮。
+ *
+ * 菜单是浮层，底下那一列卡片长得一模一样；菜单里写的是「删除容器」「打开当前页」，
+ * 用户得先能确认"我在动的是哪一个"。把容器名写进 ariaLabel 只帮到读屏。
+ *
+ * 用 inset box-shadow 而不是 border：加 border 会让这一行比邻居高 3px，
+ * 而菜单正贴着这一行的按钮，弹出来的一瞬间整列会跳一下。
+ * 和「当前容器」区分开：那个是一层淡底 + 行内标签（这是"我在哪儿"），
+ * 这个是整圈 1.5px（这是"我在动哪一个"）。
+ */
+.sess-card.menu-open {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* 标题整行就是"切换到该容器"的点击区 —— 不再单独放一个「切换」按钮。 */
+.sess-hit {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  flex: 1 1 auto;
+  min-width: 0;
+  /* 左边跟分区标题对齐（原来是 12px，卡片有内边距时才是对的） */
+  padding: 9px 4px 9px var(--gut, 14px);
+  border-radius: 0;
+  text-align: left;
+  transition: none;
+}
+
+button.sess-hit:hover {
+  background: none;
+}
+
+button.sess-hit:hover .sess-name {
+  color: var(--accent-text);
+}
+
+/* 当前容器：本来就在这儿，点它没有任何意义，所以不做成可点区域。 */
+.sess-hit.is-current {
+  cursor: default;
+}
+
+.sess-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sess-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sess-name {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  letter-spacing: -0.006em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sess-card.active .sess-name {
+  font-weight: 600;
+}
+
+.sess-meta {
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 操作图标靠右、垂直居中：一行里三四个图标，比一排文字按钮安静得多 */
+.sess-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  gap: 0;
+  margin: 0;
+  padding: 0 7px 0 0;
+  border-top: 0;
+}
+
+.sess-actions .icon-btn {
+  height: 24px;
+  min-width: 24px;
+  border-radius: var(--radius-sm);
+}
+
+/*
+ * 「⋮」和其他图标之间留一道缝。
+ *
+ * 前三个图标是"这张卡上的动作"，第四个是"还有更多" —— 两件事，
+ * 紧挨着排会被读成同一组里的第四个动作。缝不用大，够让眼睛停一下就行。
+ */
+.sess-actions .more-btn {
+  margin-left: 2px;
+}
+
+.mode-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex-shrink: 0;
+}
+
+.mode-dot.isolated {
+  background: var(--accent);
+}
+
+.tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--text-3);
+  background: var(--surface-3);
+}
+
+.tag-on {
+  color: var(--accent-text);
+  background: var(--accent-weak);
+}
+
+.mini-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  color: var(--text-3);
+  transition: background 0.14s, color 0.14s;
+  white-space: nowrap;
+}
+
+.mini-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.mini-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.mini-btn.danger:hover:not(:disabled),
+.mini-btn.armed {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+
+.mini-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.list-tools {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 6px;
+}
+
+.list-tools .list-filter {
+  flex: 1;
+  min-width: 0;
+}
+
+/*
+ * 筛选框长在卡片顶上：一条搜索行 + 一条发丝线，和下面的列表行同一套内边距。
+ * 输入框本身没有边框和底色 —— 在卡片里再套一个描边盒子，就是"盒子里套盒子"。
+ *
+ * 宽度用 `width: auto` + block，而不是 calc(100% - 24px)：
+ * 后者一旦父容器有 padding 或 input 有自己的 min-width，就会顶出卡片右边被裁掉。
+ * 放大镜是背景图（input 不能有子元素），和 .sel 的箭头同一套做法。
+ */
+/*
+ * 注意选择器要带 `input`：基础样式写的是 `input[type="text"]`（0,1,1），
+ * 只写 `.list-filter`（0,1,0）会被它按特异性压掉 —— width/border/圆角全是基础样式赢，
+ * 表现就是"输入框比卡片宽、右边被裁掉"。
+ */
+input.list-filter {
+  display: block;
+  /* input 是替换元素：`width: auto` 不会撑满，会退回默认的 ~150px 宽度，
+     下面那条发丝线就只画一半。所以这里还是得显式算宽度。 */
+  width: calc(100% - var(--gut, 14px) * 2);
+  height: 34px;
+  margin: 2px var(--gut, 14px) 0;
+  padding: 0 0 0 19px;
+  font-size: var(--fs-sm);
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  /* 基础样式给所有输入框加了 --inset-field（切进纸里的凹）。这一条是**不是**框：
+     它是列表顶上的一条搜索行，只有下缘一根发丝线。留着内阴影会在纸中间
+     凭空出现一块暗角。 */
+  box-shadow: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 13 13' fill='none'><circle cx='5.6' cy='5.6' r='3.6' stroke='%238b929e' stroke-width='1.3'/><path d='M8.3 8.3 11.2 11.2' stroke='%238b929e' stroke-width='1.3' stroke-linecap='round'/></svg>");
+  background-repeat: no-repeat;
+  background-position: 1px center;
+  border-bottom: 1px solid var(--border);
+}
+
+input.list-filter:focus {
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+input.list-filter::placeholder {
+  color: var(--text-3);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 0 8px;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--border);
+}
+
+.muted {
+  color: var(--text-2);
+}
+
+.faint {
+  color: var(--text-3);
+}
+
+.hidden {
+  display: none !important;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-3) 38%, transparent);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-3) 60%, transparent);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 更新日志的一条记录 ---------- */
+
+.log-entry + .log-entry {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.log-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.log-v {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.log-date {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+.log-sum {
+  margin: 6px 0 0;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.log-group {
+  margin-top: 12px;
+}
+
+.log-label {
+  margin: 0 0 4px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.log-items {
+  margin: 0;
+  padding-inline-start: 16px;
+  list-style: disc;
+}
+
+.log-items li {
+  margin: 0 0 5px;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.log-items li:last-child {
+  margin-bottom: 0;
+}

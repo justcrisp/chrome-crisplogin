@@ -1,0 +1,23 @@
+.workbuddy-ai/
+
+# 依赖目录（terser / javascript-obfuscator 由根 package.json 声明；
+# 以前靠托管工作区提供，所以这里一直没写这条 —— 谁跑一次 npm i 就会多出一坨）
+node_modules/
+
+# 打包产物（dist/ 以及 --out=dist-xxx 之类的自定义输出目录）
+dist/
+dist-*/
+dist_*/
+*.zip
+
+# 本地代理实验室的自签证书（tools/local-proxies.mjs 自动生成，不该进仓库）
+tools/.certs/
+
+# 私有配置与私有数据：private/ 自身是独立 git 仓库，绝不进代码仓库
+private/
+*.config.local.toml
+
+# 诊断用 Chrome profile / 输出（可能含真实登录态）
+.diag-out/
+.diag-profile/
+.DS_Store

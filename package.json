@@ -1,0 +1,28 @@
+{
+  "name": "crisplogin",
+  "version": "2.1.1",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "description": "Chrome MV3 扩展：登录管家 —— 一键切号，关标签页即清痕迹",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node tools/check.mjs",
+    "mutate": "node tools/mutation-check.mjs",
+    "smoke": "node tools/smoke-chrome.mjs",
+    "icons": "python3 tools/make_icons.py",
+    "verify": "npm run check && npm run test:config && npm test && npm run mutate && npm run build:check && npm run smoke",
+    "build": "node tools/build.mjs",
+    "build:staging": "node tools/build.mjs -e staging",
+    "build:production": "node tools/build.mjs -e production",
+    "build:check": "node tools/build.mjs --check",
+    "build:public": "node tools/build.mjs --public",
+    "build:public:check": "node tools/build.mjs --public --check",
+    "test:config": "node tools/test-config.mjs",
+    "locales": "node tools/locales.mjs"
+  },
+  "devDependencies": {
+    "javascript-obfuscator": "^5.9.0",
+    "terser": "^5.51.2"
+  }
+}

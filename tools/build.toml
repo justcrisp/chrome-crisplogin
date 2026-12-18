@@ -1,0 +1,165 @@
+# ============================================================================
+# tools/build.toml —— 构建工具链配置（**只放跟打包有关的东西**）
+#
+# 分工：
+#   · 本文件            输出目录 / 文件集合 / 目标分支 / 压缩混淆档位
+#   · login.config.toml 身份 / manifest / 授权 / 运行时开关 / 统计 / 部署地址
+#
+# 为什么分两份：改业务值的人（填公钥、换域名、调免费额度）不该被混淆选项
+# 挡住；改工具链的人也不该在业务配置里翻。两边唯一需要对齐的是**环境名** ——
+# 环境段各写各的（[env.staging.deploy] 在业务文件，[env.staging.build] 在这里），
+# 合并时按环境名拼起来。
+#
+# 约定：
+#   · 路径一律相对扩展根目录（login.config.toml 所在目录）。
+#   · 模板里可用：{env} {target} {version} {zip_prefix}
+# ============================================================================
+
+[build]
+# 不传 --env 时用哪个环境。环境本身在 login.config.toml 的 [env.*] 里声明，
+# 这里只是「默认挑哪一个」。
+default_env = "staging"
+
+# 一次构建哪些目标（--target=chrome 可只建一个）。
+#   ⚠ Edge 是 Chromium 内核，源码与权限模型完全共用 —— **不要**为它复制一套
+#     源码。两个目标真正的差异只有 manifest 里那几行，写在 [target.<名>] 里。
+targets = ["chrome", "edge"]
+
+# 压缩 / 混淆档位：none | minify | balanced | strong
+#   none     原样复制（只做占位符注入）—— staging 用它，出问题能对着源码看
+#   minify   只过 terser
+#   balanced terser + 混淆器常规强度
+#   strong   再加死代码注入（最慢、体积最大）
+preset = "balanced"
+
+# 是否默认打 zip（--no-zip 覆盖）。
+zip = true
+
+# 输出根。每个目标落在 <out>/<target.out_subdir>。
+out = "dist"
+
+# 参与打包的内容（相对扩展根目录的 glob）。
+#
+#   `*` **不跨 /**，所以 `src/*.js` 只命中 src 根目录那几个。
+#   lib/ 是授权原语（经典脚本 IIFE，不是 ESM）：**必须参与打包**，
+#   漏了它的表现是 src/shared/license.js 里那句 import 404 ——
+#   整个扩展在加载时就报错，popup 打不开，而且控制台只有一行 404。
+include = [
+  "manifest.json",
+  "src/**/*.js",
+  "src/**/*.html",
+  "src/**/*.css",
+  "assets/**/*",
+  "lib/**/*.js",
+]
+
+# 永不打包的内容。
+#   `.toml` 一条就把两份配置都挡在外面 —— 配置里有内部域名和公钥，
+#   装到用户机器上没有半点用处，只是白送一份内网地图。
+exclude = [
+  "**/.*",
+  "**/*.md",
+  "**/*.zip",
+  "**/*.toml",
+  "**/*.map",
+  "**/node_modules/**",
+  "dist/**",
+  "tools/**",
+  "test/**",
+  "docs/**",
+  "package.json",
+  "package-lock.json",
+]
+
+# ---------------------------------------------------------------------------
+# [target.<名>] 构建目标（浏览器分支）
+#
+#   只描述「构建身份」，不描述运行时行为：
+#     · browser            —— 仅用于提示文案（edge://extensions）与日志
+#     · out_subdir         —— 产物目录 <build.out>/<out_subdir>，支持 {env}
+#     · zip_prefix         —— zip 名：<前缀>-<环境>-v<版本>[-min|-strong].zip
+#     · drop_manifest_keys —— 该浏览器不认、必须从 manifest 里剔除的键
+#
+#   ⚠ 运行时源码（src/ 与 lib/）两个目标**逐字节相同**。
+#     想在某个浏览器下改行为，请加 [behavior] 开关，别在这里做分叉。
+# ---------------------------------------------------------------------------
+[target.chrome]
+browser = "chrome"
+out_subdir = "chrome/{env}"
+zip_prefix = "crisplogin"
+drop_manifest_keys = []
+
+[target.edge]
+browser = "edge"
+out_subdir = "edge/{env}"
+# 别写成 "crisplogin-edge" 之外再叠 -edge：zip 名已经带 {target} 维度（见 build.mjs）。
+zip_prefix = "crisplogin-edge"
+# Edge 加载项不认这些 Chrome 专属 / 商店专属键，留着会被判 manifest 非法：
+#   update_url               —— 只在 Chrome 商店自动更新时用，Edge 有自己的更新通道
+#   key                      —— 打包公钥，用于固定扩展 ID，Edge 侧无意义
+#   differential_fingerprint —— Chrome 商店增量更新用的指纹
+#   minimum_chrome_version   —— Edge 不认，且 Edge 的版本号与 Chrome 不同源
+# 现在 [manifest] 里只有最后一项 → 两个目标的产物只差这一行。
+# 这份清单是给将来兜底的：哪天给 Chrome 版加了 key / update_url，Edge 版不会跟着漏出去。
+drop_manifest_keys = ["update_url", "key", "differential_fingerprint", "minimum_chrome_version"]
+
+# ---------------------------------------------------------------------------
+# [obfuscate] 脚本压缩 / 混淆
+#
+#   targets 是白名单，skip 是白名单里的例外。
+#   该跑却没装 javascript-obfuscator 时**直接报错**，不静默降级 ——
+#   「以为混淆了其实没混淆」比报错危险得多。
+# ---------------------------------------------------------------------------
+[obfuscate]
+enabled = true
+targets = ["src/**/*.js", "lib/*.js"]
+# 词典是**纯数据**（51 门语言 × 几百条文案）：
+#   · 混淆它没有任何保密收益 —— 那些字符串本来就是给用户看的；
+#   · 代价很实在：stringArray + base64 会把 1.6MB 撑到 2.4MB，而它是每个页面
+#     都要 import 的模块，解析时间也跟着涨。
+# 实测（2026-11-01）：加这一行，production 包从 3.31MB 降到 2.5MB。
+skip = ["src/shared/i18n-dict.js"]
+
+# 安全红线（tools/build.mjs 会强制改回这几个值，写反了只告警、不生效）：
+#   renameGlobals / transformObjectKeys —— 跨文件共享的约定名、{ type: 'X' } 消息键
+#   selfDefending / debugProtection     —— 会用到 Function/eval，MV3 的 CSP 下被拦
+[obfuscate.options]
+compact = true
+identifierNamesGenerator = "hexadecimal"
+# 必须保持 false：content script 与 MAIN world 脚本靠 window.__crisplogin__ 通信
+renameGlobals = false
+stringArray = true
+stringArrayEncoding = ["base64"]
+stringArrayThreshold = 0.75
+stringArrayRotate = true
+stringArrayShuffle = true
+splitStrings = false
+controlFlowFlattening = true
+controlFlowFlatteningThreshold = 0.5
+deadCodeInjection = false
+selfDefending = false
+debugProtection = false
+disableConsoleOutput = false
+simplify = true
+numbersToExpressions = true
+seed = 0
+sourceMap = false
+
+# ---------------------------------------------------------------------------
+# 环境差异（只写工具链这一半；部署地址那一半在 login.config.toml）
+# ---------------------------------------------------------------------------
+
+# staging：内部测试包，不混淆（出问题好对着源码看）。
+[env.staging.build]
+preset = "none"
+
+# 双保险：即使谁把 staging 的 preset 改成 balanced，这个开关也不让它混淆。
+[env.staging.obfuscate]
+enabled = false
+
+[env.production.build]
+preset = "balanced"
+
+# production：混淆（继承上面的 [obfuscate] 公共段）。
+[env.production.obfuscate]
+enabled = true

@@ -1,0 +1,151 @@
+# ============================================================================
+# login.config.example.toml —— 公开示例配置（不含任何真实密钥 / 内部地址）
+#
+# 用法：复制到 private/login.config.toml 并填入你自己的值，或用
+#   node tools/build.mjs --config=<路径>
+# 公开构建 / CI 用 --public（或 CRISP_PUBLIC=1）强制读取本文件。
+# 真实配置永远不要提交进代码仓库。
+# ============================================================================
+
+[app]
+id = "crisplogin"
+version = "2.1.1"
+name = "__MSG_extName__"
+description = "__MSG_extDescription__"
+default_locale = "en"
+
+[manifest]
+manifest_version = 3
+short_name = "__MSG_extShortName__"
+minimum_chrome_version = "116"
+
+permissions = [
+  "cookies",              # 快照 / 切换登录态
+  "browsingData",         # 关标签页清痕迹
+  "history",              # 清痕迹时一并清浏览历史
+  "tabs",                 # 容器 ↔ 标签页映射
+  "tabGroups",            # 一个容器一个标签组
+  "storage",              # 快照库 / 设置
+  "scripting",            # 恢复快照后重载页面
+  "contextMenus",         # 右键菜单
+  "sidePanel",            # 侧边栏
+  "unlimitedStorage",     # 快照库会超过 10MB 配额
+  "declarativeNetRequest",      # 按容器改写 UA / 冻结不活动容器
+  "webRequest",                 # 观察请求归属
+  "webRequestAuthProvider",     # 代理认证（只答 isProxy）
+  "proxy",                      # 容器级出口代理
+]
+
+host_permissions = ["<all_urls>"]
+
+options_page = "src/options/options.html"
+
+[manifest.background]
+service_worker = "src/background/service-worker.js"
+type = "module"
+
+[manifest.action]
+default_popup = "src/popup/popup.html"
+default_title = "__MSG_extName__"
+
+[manifest.action.default_icon]
+"16" = "assets/icons/icon16.png"
+"32" = "assets/icons/icon32.png"
+"48" = "assets/icons/icon48.png"
+"128" = "assets/icons/icon128.png"
+
+[manifest.side_panel]
+default_path = "src/sidepanel/sidepanel.html"
+
+[manifest.icons]
+"16" = "assets/icons/icon16.png"
+"32" = "assets/icons/icon32.png"
+"48" = "assets/icons/icon48.png"
+"128" = "assets/icons/icon128.png"
+
+[[manifest.content_scripts]]
+matches = ["<all_urls>"]
+js = ["src/content/session-bridge.js"]
+run_at = "document_start"
+all_frames = true
+
+[[manifest.content_scripts]]
+matches = ["<all_urls>"]
+js = ["src/content/ua-shim.js"]
+run_at = "document_start"
+world = "MAIN"
+all_frames = true
+
+[[manifest.content_scripts]]
+matches = ["<all_urls>"]
+js = ["src/content/storage-shim.js"]
+run_at = "document_start"
+world = "MAIN"
+all_frames = true
+
+[[manifest.content_scripts]]
+matches = ["<all_urls>"]
+js = ["src/content/restore.js"]
+run_at = "document_start"
+all_frames = false
+
+[license]
+alarm = "crisplogin-license-refresh"
+refresh_minutes = 360
+grace_days = 14
+
+[behavior]
+free_max_containers = 1
+free_max_snapshots = 3
+free_max_proxies = 1
+
+[analytics]
+ga4_measurement_id = ""
+ga4_api_secret = ""
+debug = false
+
+[deploy]
+site_url = ""
+feedback_url = ""
+privacy_url = ""
+buy_url = ""
+store_url_chrome = ""
+store_url_edge = ""
+api_base = ""
+base_path = "/login-expert"
+jwt_public_key_pem = ""
+license_public_key_jwk = ""
+
+[env.staging.deploy]
+site_url = "https://example.com/login-expert/en/"
+feedback_url = "https://example.com/feedback"
+privacy_url = "https://example.com/login-expert/legal/privacy/"
+buy_url = "https://example.com/login-expert/en/#pricing"
+api_base = "https://example.com"
+base_path = "/login-expert"
+jwt_public_key_pem = ""
+license_public_key_jwk = ""
+
+[env.staging.license]
+refresh_minutes = 360
+grace_days = 14
+
+[env.staging.analytics]
+ga4_measurement_id = ""
+ga4_api_secret = ""
+
+[env.production.deploy]
+site_url = "https://example.com/login-expert/en/"
+feedback_url = "https://example.com/feedback"
+privacy_url = "https://example.com/login-expert/legal/privacy/"
+buy_url = "https://example.com/login-expert/en/#pricing"
+api_base = "https://example.com"
+base_path = "/login-expert"
+
+[env.production.license]
+refresh_minutes = 360
+grace_days = 14
+
+[env.production.analytics]
+ga4_measurement_id = ""
+ga4_api_secret = ""

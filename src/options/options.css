@@ -1,0 +1,1553 @@
+/*
+ * 设置页。
+ *
+ * 这一页是**文档**，不是后台：一张纸、一条发丝线分节、没有卡片外壳。
+ * 卡片只留给真正浮起来的东西（菜单、弹窗、提示条）—— 见 shared/ui.css。
+ * 页面宽度收在 760px：设置项的文字行长超过 70 字符就很难扫读。
+ */
+
+/*
+ * 这一页是**一张放在桌上的纸**。
+ *
+ * 之前 body 和内容都是纯白：760px 之外那两片白没意义，窗口越宽越像"内容没铺满"。
+ * 现在把 --bg 还给 body（这个令牌一直存在、一直没人用），内容收成一条白纸 ——
+ * 桌比纸暗一档，纸就有边了。
+ *
+ * 这不是把页面拆成卡片：仍然只有一张纸，只是这张纸终于看得见边。
+ * 也**不描边、不投影** —— 一圈发丝线会把纸框成"面板"，一道投影会把它变成
+ * "居中的卡片"（2015 年那种）；明度差本身就是最干净的边界。
+ */
+body {
+  --gut: 24px;
+  background: var(--bg);
+  min-height: 100vh;
+}
+
+.wrap {
+  max-width: 760px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 40px var(--gut) 72px;
+  background: var(--surface);
+}
+
+/* ---------- 页头 ---------- */
+
+/*
+ * 页头就是一行标题，没有品牌图标。
+ *
+ * 那颗 44px 的图标是这一页上唯一一块饱和色（靛蓝渐变方块），
+ * 在整页石墨灰里格外响 —— 而全站彩色只应该属于"容器"。
+ * popup 和侧边栏也都不再画 logo，品牌名以文字出现就够了。
+ * 图标本身会重做成石墨色的方形，那一步做完再决定要不要放回来。
+ */
+.page-hd {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.hd-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.page-hd h1 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: -0.026em;
+  line-height: 1.2;
+}
+
+.page-hd .sub {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.ver {
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+/* ---------- 导航 ---------- */
+
+/*
+ * 吸顶的文字导航：靠一条 2px 的当前项下划线指示位置（锚点跳转由浏览器负责）。
+ *
+ * 并成 5 组之后这一行装得下了，但**仍然允许换行**：语言一多（德语、俄语）
+ * 单项会变宽，宁可占两行，也不要把某一项藏到右边缘外。
+ * `--nav-h` 是脚本量出来的真实高度，锚点落点跟着它走，换行之后不会把标题压在导航底下。
+ */
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 calc(-1 * var(--gut)) 22px;
+  padding: 8px var(--gut);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  /* 抬起时的投影在 ui.css 的 `.nav.is-lifted` 里：滚到顶时不该有影，
+     否则那道影正好落在统计条那一行字上。 */
+}
+
+.nav a {
+  flex-shrink: 0;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  /* 顶栏 10 条链接，是这一页最挤的一行：字号从 13 退回 12，
+     否则第 10 条会被挤进横向滚动区，而滚动条是隐藏的 ——
+     用户不会知道"更新日志"那一页还在。真正的解法是合并分组（见下一版）。 */
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-2);
+  text-decoration: none;
+  transition: background 0.14s, color 0.14s;
+}
+
+.nav a:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.nav a:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/*
+ * 锚点落点要**刚好停在吸顶导航下面**。
+ *
+ * `.nav` 是 sticky top:0，而锚点跳转（点导航、地址栏里的 `#license`）默认把
+ * 目标块的顶边贴到视口顶边 —— 那一截正好被导航盖住，点完看到的是一片空白，
+ * 像是没跳过去。
+ *
+ * 高度由 options.js 量一次写进 `--nav-h`：导航**会换行**（见 `.nav` 那段），
+ * 换语言时词长变了也可能从两行变一行，写死一个数字必然错。46px 只是
+ * 脚本还没跑起来时的兜底。这条同时挂在 `.grp`（导航的 5 个落点）和 `.sec`
+ * （深链接的落点）上，两处都要让开。
+ */
+
+/* ---------- 概览 ---------- */
+
+/*
+ * 一行数字，不是四格仪表盘。
+ *
+ * 上一版是四个等宽的格子、每个里面一个大数字 —— 那是最典型的"后台模板"造型：
+ * 四块一样大的方块意味着四件事一样重要，而这四个数几乎永远是 1/1/1/1。
+ * 现在排成一句话：数字加重，标签变灰，行内用间距分开，不加分隔符也不加框。
+ */
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0 0 20px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.stat {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 0;
+}
+
+.stat b {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat span {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* ---------- 分组与分节 ---------- */
+
+/*
+ * 两层：5 个组（.grp）+ 组内若干节（.sec）。
+ *
+ * 为什么分两层而不是 11 个平级条目：11 个条目等于说"这 11 件事一样重要"，
+ * 用户既记不住也排不出优先级；而且 760px 一行放不下，上一版只能横向滚动、
+ * 把第 10 项藏起来。5 组是"设置页有几件事"这个问题的答案。
+ *
+ * 视觉上只有一条线：组的上面。组内不再画线 —— 组内那几节是同一件事的
+ * 几个方面，靠小标题和留白分就够；一节一条线会让页面又变回一张表格。
+ */
+.grp {
+  scroll-margin-top: var(--nav-h, 46px);
+}
+
+.grp + .grp {
+  margin-top: 34px;
+  padding-top: 28px;
+  border-top: 1px solid var(--border);
+}
+
+/*
+ * 组名：这一页的第二层大字（22 页名 → 19 组名 → 13 小标题 → 13 行名）。
+ *
+ * 原来组名是 15px、小标题也是 15px，两层挤成一层 —— 分组白分了。
+ * 现在拉开 6px：扫一眼先看到五个组，再看到组里的几件事。
+ */
+.grp-t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 18px;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+/*
+ * 组内的一节：没有外壳。
+ * 背景 + 1px 描边 + 圆角只会把每一节框起来，一页八节就是一页八个框 ——
+ * 那是在说"这是八张互不相干的表"。实际上它们是一条连续的设置流。
+ */
+.sec {
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  /* 深链接（openOptionsPage({section:'proxy'})）落点也要让开吸顶导航 */
+  scroll-margin-top: var(--nav-h, 46px);
+}
+
+.sec + .sec {
+  margin-top: 22px;
+}
+
+.sec-hd {
+  margin-bottom: 10px;
+}
+
+/*
+ * 小标题：和行名一样大，但**是灰的**。
+ *
+ * 试过只靠字重分（600 对 500）—— 13px 下这两个字重几乎看不出差别，
+ * "Appearance" 和它下面的 "Language" 会读成同一层。靠颜色分最省事：
+ * 小标题是"这一块叫什么"（灰、600），行名是"这一项是什么"（深、500）。
+ */
+.sec-hd h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: -0.004em;
+  color: var(--text-3);
+  line-height: 1.35;
+}
+
+.sec-hd p {
+  margin: 5px 0 0;
+  max-width: 66ch;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.6;
+}
+
+.count {
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--text-3);
+  background: var(--surface-3);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 设置行 ---------- */
+
+.row,
+.danger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
+}
+
+/*
+ * 每一节的第一行不画上边线 —— 上面已经是小标题了，再画一条等于给标题加下划线。
+ *
+ * 注意不能用 `:first-of-type`：它按**标签名**算，而 `.sec-hd` 也是一个 div，
+ * 于是 `.row:first-of-type` 永远匹配不到任何东西（这是个存在很久的哑弹：
+ * 卡片还有内边距时那条线看起来像卡片的一部分，去卡片之后就变成"标题被划了一道"）。
+ */
+.sec > .sec-hd + .row,
+.sec > .sec-hd + .danger-row,
+.sec > .row:first-child,
+.sec > .danger-row:first-child {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.row {
+  cursor: pointer;
+  user-select: none;
+}
+
+/*
+ * 右侧是下拉框、而不是开关的那一行（目前只有「语言」）。
+ * .row 默认 cursor:pointer，是给「点整行 = 点开关」那种行用的；
+ * 这一行点文字没有任何作用，留着 pointer 会让人以为整行可点。
+ */
+.row-static {
+  cursor: default;
+}
+
+/*
+ * 语言下拉框要比 .sel 默认的 148px 宽：
+ * 「Português (Brasil)」「Bahasa Indonesia」这类本族语名在 148px 里会被截成省略号，
+ * 而下拉框里**唯一**有信息量的就是这个语言名。
+ */
+#lang-select {
+  max-width: 210px;
+}
+
+/*
+ * 下沉一档的选项：缩进 + 标题降一档颜色。
+ * 上面那条是"要不要冻结"，这条是"冻结的范围要不要再放大"，
+ * 两条长一样并排摆着，会被读成两个互不相干的开关。
+ */
+.row-sub {
+  padding-left: 16px;
+}
+
+.row-sub .row-t {
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+.row-main {
+  min-width: 0;
+}
+
+.row-t {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  letter-spacing: -0.004em;
+}
+
+.row-d {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.55;
+  margin-top: 2px;
+  max-width: 62ch;
+}
+
+.row-d strong {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+/* ---------- 折叠说明 ---------- */
+
+/*
+ * 「为什么」不该和「是什么」抢版面。
+ *
+ * 代理隔离那两条规则真正的解释各有 500 多字，摊在页面上就是五到七行灰字；
+ * 而绝大多数人只想知道开关是干什么的。所以行里只留一句结论，
+ * 完整推理折进这里 —— 想知道的人点一下，不关心的人当它不存在。
+ *
+ * 视觉上不画框、不画线：它是「一句可以展开的话」，不是一块内容。
+ * 也因此不给它底色：给了就又变成卡片，这一页已经一个卡片都没有了。
+ */
+.disc {
+  margin: 0;
+  padding: 0;
+}
+
+.disc > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 3px 0 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+  transition: color 0.15s var(--ease-out);
+}
+
+.disc > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* 折角箭头：右边框 + 下边框转 -45° 是「指向右」，转 45° 是「指向下」。
+   用两条边框而不是 ▸ 字形，是因为 ▸ 在 Windows 上会掉进别的字体里、大小对不上。 */
+.disc > summary::before {
+  content: "";
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  border-right: 1.2px solid currentColor;
+  border-bottom: 1.2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s var(--ease-out);
+}
+
+.disc[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.disc > summary:hover {
+  color: var(--text-2);
+}
+
+.disc > summary:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--ring);
+}
+
+/*
+ * 展开后的正文用 --text-2，不是 --text-3。
+ *
+ * 折叠时那一行只是「这里还有话」的提示，灰一点没问题；
+ * 但用户点开之后是要**读**的 —— 11px 的 #8b929e 在白底上只有 3:1，
+ * 连续六行会明显费眼。行内副标题（.row-d）留在 --text-3 是另一回事：
+ * 它一般只有一两行，且紧贴着标题，本来就不该抢戏。
+ */
+.disc > p {
+  margin: 5px 0 0;
+  max-width: 66ch;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.7;
+}
+
+.disc > p + p {
+  margin-top: 9px;
+}
+
+/* 正文已经是 --text-2 了，加粗要再深一档才看得出是强调 */
+.disc > p strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.disc > p code {
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+/* 表单里的折叠说明紧贴在上面那一行输入框下面 */
+.pane > .disc {
+  margin-top: 10px;
+}
+
+/* ---------- 域名表 ---------- */
+
+.table {
+  margin-top: 2px;
+}
+
+.thead,
+.trow {
+  display: grid;
+  /* 最后一列不能写死 72px：英文的「Stop managing」比这宽，
+     按钮会顶出卡片右边缘（中文四字刚好塞得下，所以只在英文下露馅）。 */
+  grid-template-columns: 1fr 84px 56px minmax(72px, auto);
+  align-items: center;
+  gap: 10px;
+}
+
+.thead {
+  padding: 6px 0 8px;
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.trow {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.trow:last-child {
+  border-bottom: none;
+}
+
+.ta-c {
+  text-align: center;
+}
+
+.ta-r {
+  text-align: right;
+}
+
+.tname {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tmeta {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.tnum {
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.trow .switch {
+  justify-self: center;
+}
+
+.trow.dormant .tname {
+  color: var(--text-3);
+}
+
+.trow.dormant .switch {
+  opacity: 0.5;
+}
+
+.empty-row {
+  padding: 22px 12px;
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* ---------- 代理 ---------- */
+
+.ptable {
+  margin-bottom: 4px;
+}
+
+.phead,
+.prow {
+  display: grid;
+  grid-template-columns: 1fr 132px 108px;
+  align-items: center;
+  gap: 10px;
+}
+
+.phead {
+  padding: 6px 0 8px;
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.prow {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.prow:last-child {
+  border-bottom: none;
+}
+
+.prow .tname {
+  font-family: var(--font);
+}
+
+.ptag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--text-3);
+  background: var(--surface-3);
+}
+
+.ptag.on {
+  color: var(--accent-text);
+  background: var(--accent-weak);
+}
+
+.prow .ta-r {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.pform {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+/*
+ * 表单面板本身是**凹**的（--surface-2），所以里面的控件要反过来是**凸**的。
+ *
+ * 基础样式把所有输入框做成凹的（--surface-2 + 内阴影），那是给"压在纸面上"的
+ * 输入框用的。放进这块已经凹下去的面板里，控件和面板同色 —— 等于没有控件。
+ * 这里把它翻回纸色，面板的凹就成了控件周围的一圈沟。
+ */
+.pform input[type="text"],
+.pform input[type="password"],
+.pform .sel {
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.pform input[type="text"]:focus,
+.pform input[type="password"]:focus,
+.pform .sel:focus-visible {
+  background: var(--surface);
+  box-shadow: var(--shadow-sm), var(--ring);
+}
+
+/*
+ * 表单行：能挤下就一行，挤不下就换行。
+ * 写死"一行三格"会把「不走代理」那个输入框压到只剩半截提示语，
+ * 看起来像坏了 —— 干脆让它自己占一整行。
+ */
+.pform-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pform-row > input[type="text"],
+.pform-row > input[type="password"] {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.pform-row > #proxy-port {
+  flex: 0 0 78px;
+}
+
+.pform-row > #proxy-bypass {
+  flex: 1 0 100%;
+}
+
+.pform-row > .sel {
+  flex: 0 0 92px;
+}
+
+.pform-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+/*
+ * 形态切换（一条代理 / PAC / Clash）。
+ *
+ * 三个形态的表单字段完全不一样，所以做成互斥的页签而不是"全都摆出来" ——
+ * 一屏三组输入框，用户分不清哪个属于哪个。选中的那个才亮，其余压成灰字：
+ * 和全站一致，颜色只表达状态。
+ */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+}
+
+.seg-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-2);
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+}
+
+.seg-btn:hover:not([aria-selected="true"]) {
+  color: var(--text);
+}
+
+.seg-btn[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 选中的文件 / 已存脚本：一行灰字，长了省略，不要把表单撑变形 */
+.picked {
+  flex: 1 1 160px;
+  min-width: 0;
+  align-self: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pform-note {
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  line-height: 1.65;
+  color: var(--text-3);
+}
+
+/* ---------- Clash 候选节点 ---------- */
+
+.clash-list {
+  margin: 2px 0 8px;
+  max-height: 216px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.clash-list:empty {
+  display: none;
+}
+
+.clash-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-xs);
+}
+
+.clash-row:last-child {
+  border-bottom: none;
+}
+
+.clash-row input {
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.clash-row .cname {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clash-row .cmeta {
+  flex-shrink: 0;
+  max-width: 46%;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 拨不动的节点留着但压灰：它是"为什么 30 个节点只有 1 个能用"的答案 */
+.clash-row.bad {
+  opacity: 0.6;
+}
+
+.clash-row.bad .cmeta {
+  font-family: var(--font);
+  color: var(--warn);
+}
+
+.clash-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* ---------- 快照库 ---------- */
+
+.vault-state {
+  margin-bottom: 12px;
+}
+
+.vault-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+}
+
+.vault-badge.on {
+  color: var(--ok);
+  background: var(--ok-weak);
+}
+
+.vault-badge.off {
+  color: var(--warn);
+  background: var(--warn-weak);
+}
+
+.vault-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.vault-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.vault-form .btn {
+  flex-shrink: 0;
+}
+
+.vault-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 「快照加密」子块：它加密的就是上面这份快照库，所以归在「快照」那一组里，
+   用一条发丝线分开，而不是再套一张卡 —— 卡片已经是这一层的语言了。 */
+#profiles .sub-hd {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: -0.004em;
+  color: var(--text-3);
+}
+
+/* ---------- 加密备份 ---------- */
+
+/*
+ * 密码表单是**按需展开**的（点「导出」/ 选完文件才出现），
+ * 展开时缩进一档、底色淡一档：它是上面那一行触发的，不是并列的第三行。
+ */
+.bk-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.bk-form input[type="password"] {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.bk-form-acts {
+  display: flex;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.bk-file {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 授权 ---------- */
+
+/* 标题右侧的档位徽标。FREE 用中性色、PRO 用强调色：
+   这一处是"你现在的状态"，不是可点的开关，所以不做成按钮。 */
+.plan {
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  vertical-align: 2px;
+}
+
+.plan.is-free {
+  color: var(--text-3);
+  background: var(--surface-3);
+}
+
+.plan.is-pro {
+  color: var(--accent-text);
+  background: var(--accent-weak);
+}
+
+/* 授权状态下面那行说明（有效期 / 设备）。 */
+.lic-meta {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/*
+ * 已激活时的授权码输入框：**只读**，但看起来不能像"禁用"。
+ *
+ * 禁用态的灰是"这里现在不能填"，而这里的意思是"这就是你正在用的那把码，
+ * 不需要改"。所以用正常文字色 + 中性底，光标也不给（点了不该出现插入点）。
+ */
+#lic-code.is-ro {
+  background: var(--surface-3);
+  color: var(--text-2);
+  cursor: default;
+}
+
+/* ---------- 危险区 ---------- */
+
+.sec.danger .sec-hd h3 {
+  color: var(--danger);
+}
+
+/* ---------- 能力边界 ---------- */
+
+.cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+@media (max-width: 640px) {
+  .cols {
+    grid-template-columns: 1fr;
+  }
+
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .stat:nth-child(3) {
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+
+  .stat:nth-child(4) {
+    border-top: 1px solid var(--border);
+  }
+}
+
+.col h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.col h3::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.col h3.ok {
+  color: var(--ok);
+}
+
+.col h3.bad {
+  color: var(--danger);
+}
+
+.col ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.col li {
+  position: relative;
+  padding-left: 13px;
+  margin-bottom: 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.col li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 7px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.col li strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/*
+ * 说明条不再是「一张浅灰小卡片」。
+ *
+ * 这一页已经一个卡片都没有了，只剩这两处还带着边框和底色 —— 而带边框的块
+ * 在这个界面里代表「浮层」，也就是可以操作的东西。它不能操作，只是段话。
+ * 所以退回成一段灰字，用一条发丝线跟上面的内容分开。
+ */
+.note {
+  margin-top: 16px;
+  padding: 14px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  font-size: var(--fs-xs);
+  line-height: 1.65;
+  color: var(--text-3);
+}
+
+/* 紧跟在小标题下面那一条（当前额度）不画线：它属于标题，不属于下面的内容。
+   但下面那两列要跟它拉开 —— 贴在一起会读成「Gets cleared 是这句话的一部分」。 */
+.sec-hd + .note {
+  margin: 12px 0 20px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.note code {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+}
+
+.note strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* ---------- 页脚 ---------- */
+
+.page-ft {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+/* 三个出口：一排，窄窗口自动折行。
+   间距用 gap 而不是给每个链接加 margin-right —— 折行后行末不会多出一段空白，
+   而"最后一项右边多 16px"在居中的一行里看得出来。 */
+.ft-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 18px;
+  margin-bottom: 10px;
+  font-size: var(--fs-xs);
+}
+
+.ft-links a {
+  color: var(--text-2);
+  text-decoration: none;
+  /* 下划线常驻会跟"当前项"的语义打架，所以只在 hover 时用一条 1px 边替代 ——
+     用 border-bottom 而不是 text-decoration，是为了不让行盒高度跟着变。 */
+  border-bottom: 1px solid transparent;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.ft-links a:hover,
+.ft-links a:focus-visible {
+  color: var(--accent-text);
+  border-bottom-color: currentColor;
+}
+
+/* 页脚那一行元信息：版本 + 「全部在本机处理」。
+   原本是 .page-ft 的直接子节点，加了链接行之后必须再包一层 ——
+   否则 <nav> 和这几个 <span> 会挤在同一条基线里。 */
+.ft-meta {
+  line-height: 1.5;
+}
+
+/* ---------- 快照分组 ---------- */
+
+.sub-hd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.pgroup + .pgroup {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.pgroup-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.pgroup-domain {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pgroup-auto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+/*
+ * 「自动切换到」这颗下拉框原来卡在 120px，长选项被截成「Don't switch a…」。
+ * 它右边没有别的东西要抢宽度，放宽到 260px 就够装下最长的那个选项
+ * （快照名 · 容器名 的组合也在这里面）。
+ */
+.pgroup-auto .sel {
+  max-width: 260px;
+  height: 26px;
+  font-size: var(--fs-xs);
+}
+
+.pchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/*
+ * 一条快照 = 一颗胶囊：可点的正文（状态点 + 名字 + 归属）+ 独立的删除。
+ * 用胶囊而不是表格行，是因为一个域名下的快照数量不定（1~10 条），
+ * 换行排比每行一个更省高度。
+ */
+.pchip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 4px 0 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  transition: border-color 0.14s, background 0.14s;
+}
+
+/*
+ * 点名字 = 「打开这个站，并切到这个号」。
+ * 可点的部分单独做一颗按钮：胶囊里还有一颗删除按钮，嵌在按钮里既不合规，
+ * 点起来也会互相抢（点 × 顺带把号切了）。
+ */
+.pchip-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.pchip-open:hover .pchip-name {
+  color: var(--text);
+}
+
+.pchip-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 切号要抹一遍再灌一遍，慢的时候能到几百毫秒 —— 给一个"在办"的样子 */
+.pchip-open:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+.pchip:hover {
+  border-color: var(--border-strong);
+}
+
+.pchip.active {
+  background: var(--accent-weak);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent-text);
+}
+
+.pchip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  /* 容器色：这颗点存在的唯一理由就是"这个号属于哪个容器"，
+     灰点做不到这件事，而强调色（现在是石墨）把它变成了第二个"当前"标记。 */
+  background: var(--ava, var(--text-3));
+  flex-shrink: 0;
+}
+
+/* 只有名字让位：容器名和「当前」徽标被压扁之后，字会直接溢出胶囊 */
+.pchip-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pchip-now {
+  flex: none;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-text);
+}
+
+.pchip-owner {
+  flex: none;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+.pchip-x {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-right: -3px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-sm);
+  line-height: 1;
+  color: var(--text-3);
+  transition: background 0.14s, color 0.14s;
+}
+
+.pchip-x:hover {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+
+/* ---------- 主题选择 ---------- */
+
+.theme-pick {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.theme-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  text-align: left;
+  transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
+}
+
+.theme-opt:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.theme-opt[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+  background: var(--surface);
+}
+
+.theme-opt:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/*
+ * 缩略图：三条假"行"，用两个伪元素叠出"标题 + 两行内容"。
+ * 比截图省事，也不会在深色主题下变成一块不协调的位图。
+ */
+.theme-shot {
+  position: relative;
+  display: block;
+  height: 54px;
+  margin-bottom: 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #f4f5f7;
+  overflow: hidden;
+}
+
+.theme-shot::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 9px;
+  width: 26px;
+  height: 5px;
+  border-radius: var(--radius-xs);
+  background: #c8ccd4;
+}
+
+.theme-shot::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 21px;
+  height: 24px;
+  border-radius: var(--radius-xs);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #e6e8ec;
+}
+
+.theme-shot.is-dark {
+  background: #0b0c0f;
+  border-color: #23262d;
+}
+
+.theme-shot.is-dark::before {
+  background: #3a3f48;
+}
+
+.theme-shot.is-dark::after {
+  background: #14161a;
+  box-shadow: 0 0 0 1px #23262d;
+}
+
+/* 跟随系统：左亮右暗，一条斜切 */
+.theme-shot.is-auto {
+  background: linear-gradient(90deg, #f4f5f7 0 50%, #0b0c0f 50% 100%);
+}
+
+.theme-shot.is-auto::before {
+  background: #c8ccd4;
+}
+
+.theme-shot.is-auto::after {
+  background: linear-gradient(90deg, #ffffff 0 50%, #14161a 50% 100%);
+  box-shadow: 0 0 0 1px rgba(120, 130, 150, 0.35);
+}
+
+.theme-name {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.theme-desc {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+/* ---------- 更新日志 ----------
+   结构（.log-entry / .log-head / .log-sum / .log-group / .log-items）在
+   shared/ui.css —— 和 popup 的升级弹窗是同一份。这里只调设置页的字号：
+   设置页正文比 popup 大一档（12.5 对 12），因为它是宽屏、看的时间更长。 */
+
+.log-list {
+  margin-top: 2px;
+}
+
+.log-list .log-sum {
+  font-size: var(--fs-sm);
+}
+
+.log-list .log-items li {
+  font-size: var(--fs-sm);
+  margin-bottom: 6px;
+}
+
+/* 「在官网查看完整更新日志」—— 这一栏只有当前版本，历史在那边。
+   和条目拉开一点距离，让人看得出它是这一栏的出口而不是又一条变更。
+   这是个 <a>，`.link` 那一族只在 popup.css 里定义过，这里得自己写一遍，
+   否则浏览器默认的蓝紫下划线会直接插进这套配色里。 */
+.log-foot {
+  margin-top: 12px;
+}
+
+.log-foot .link {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.log-foot .link:hover,
+.log-foot .link:focus-visible {
+  color: var(--accent-text);
+  border-bottom-color: currentColor;
+}
+
+/* ---------- 弹窗 ---------- */
+
+/*
+ * 导出单个账号要口令、导入撞上同名快照要用户决定 —— 两处共用这一个壳。
+ *
+ * 遮罩只压暗不糊死：底下那份快照列表要还能认出"我在操作哪一条"。
+ * z-index 压在 toast（70）之下：校验没过时弹窗**不关**，提示条要浮在它上面，
+ * 否则"口令太短"这句话会被弹窗自己盖掉，看起来像点了没反应。
+ */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.modal-veil {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, #000 30%, transparent);
+}
+
+.modal-card {
+  position: relative;
+  width: min(420px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 18px 18px 14px;
+  border-radius: var(--radius);
+  /* 和 .menu 同一档浮层：比纸亮、描边深一档、强投影 */
+  border: 1px solid var(--border-strong);
+  background: var(--surface-float);
+  box-shadow: var(--shadow-pop);
+}
+
+.modal-title {
+  margin: 0 0 6px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.modal-body {
+  margin: 0 0 12px;
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--text-2);
+}
+
+.modal-fields {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.modal-fields input[type="password"],
+.modal-fields input[type="text"] {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.modal-fields input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+}
+
+/* 同名清单：等宽字体，域名和账号名才好逐字比对 */
+.modal-list {
+  display: grid;
+  gap: 4px;
+  max-height: 168px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.modal-list-row {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modal-list-row.faint {
+  color: var(--text-3);
+}
+
+.modal-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.modal-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

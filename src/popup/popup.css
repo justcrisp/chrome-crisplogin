@@ -1,0 +1,474 @@
+body {
+  /* 横向留白。挂在 body 上而不是 .app 上：推入的视图（.view）是 body 的
+     子元素、在 .app 外面，挂在 .app 上它就拿不到这个值。 */
+  --gut: 14px;
+  width: 386px;
+  overflow-x: hidden;
+  /* 整张 popup 是白纸。不设的话窗口比内容高时，底下会露出一条灰边 —— 
+     左边那条色带也会跟着跑到灰底上，看起来像贴歪了。 */
+  background: var(--surface);
+}
+
+/*
+ * popup 是一张纸，不是"灰底上摆几张卡"。
+ *
+ * 签名（容器色的左边）在 shared/ui.css 的 .shell-rail 里 —— 侧边栏用的是
+ * 同一条边，别在这里再写一遍。
+ */
+.app {
+  /* 页脚现在是灰带（.ft），它自己收口 —— 再留 10px 会在下面露出一条白边，
+     看起来像灰带贴歪了。 */
+  padding-bottom: 0;
+  background: var(--surface);
+}
+
+/* ---------- 头部 ---------- */
+
+/*
+ * 头部是三行：品牌水印 / 域名 / 当前容器。
+ * 以前是"logo + 品牌名 + 域名"挤在一行，品牌名和域名一样重，
+ * 眼睛没有落点 —— 这一屏的主语是域名。
+ */
+/*
+ * 头部是**框**，不是内容。
+ *
+ * 这一屏只有三段：头部（品牌水印 / 域名 / 当前容器）、账号区、站点规则。
+ * 三段全白的时候，头部和账号区只能靠一条 1px 线分开 —— 而那条线既说明不了
+ * "谁是主语"，也说不了"谁在上面"。
+ *
+ * 所以头部退到 --bg（画布那一档）：它比纸暗一档，账号区就浮起来了。
+ * 这不是卡片 —— 头部仍然是通栏、无圆角、无投影，只是换了材料。
+ * 也不能再深：再深就成了"标题栏"，386px 宽的窗口里会压过域名本身。
+ */
+.hd {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 11px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  /* 滚动之后再加一道投影（ui.css 的 `.hd.is-lifted`）—— 那时它才真的压住内容 */
+}
+
+.brand {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 品牌名是水印，不是标题：一行字距拉开的小字，压在域名上方 */
+.brand-name {
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  /* 头部退到 --bg 之后，--text-3 在它上面只有 2.6:1 —— 11px 的字撑不住。
+     抬到 --text-2（6.9:1）：仍然是"水印"（字距、大写、小字号），但读得清。 */
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.host-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* 域名是这一屏唯一的大字（19px）。等宽字体是刻意的：
+   它是个地址，不是个名字 —— 和正文拉开一层质感，也顺手说明了"这是数据"。 */
+.host-line #host {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  line-height: 1.25;
+  margin-top: 1px;
+}
+
+.host-meta {
+  margin-top: 3px;
+  font-size: var(--fs-2xs);
+  /* 和 .brand-name 同一个理由：这一行也长在 --bg 上 */
+  color: var(--text-2);
+}
+
+.host-now {
+  flex-shrink: 0;
+}
+
+/*
+ * 「正在 [容器 2] 中」—— 这一小段是个按钮（点开容器管理）。
+ * 只给主题色文字时没人看得出它能点，做成一颗浅色小胶囊就明确了：
+ * 它是嵌在句子里的一颗按钮，不是强调文字。
+ *
+ * 胶囊只包容器名，「中」在按钮外面（HTML 里是 .session-link 的兄弟）：
+ * 那是这句话的尾巴，不是按钮的一部分。连它一起包进去，看起来像容器名
+ * 就叫「容器 2 中」，右内边距也从"围绕名字"变成了"围绕一个多余的字符"。
+ *
+ * flex-shrink: 0 是刻意的：这一行挤不下时，让域名去省略，别把按钮里的
+ * 容器名压成「第二个…」—— 那正好把最该看清的东西截掉了。
+ */
+.session-link {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 132px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: var(--surface-3);
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  text-align: left;
+  transition: background 0.14s, color 0.14s;
+}
+
+.session-link #host-session {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 句子尾巴：字号 / 颜色都继承 .brand-sub（12.5px / text-3），跟「正在」同一档。
+ * 比胶囊里的名字（10.5px）大一点是对的 —— 名字是按钮里的标签，这一行才是句子。
+ * 只负责不被压扁：域名再挤也别把「中」挤没了。
+ */
+.session-suffix {
+  flex-shrink: 0;
+}
+
+.session-link:hover:not(:disabled) {
+  background: var(--accent-weak);
+  color: var(--accent-text);
+}
+
+.session-link:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.session-link:disabled {
+  color: var(--text-3);
+  background: var(--surface-3);
+  cursor: default;
+}
+
+.hd-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.hd-actions .icon-btn {
+  color: var(--text-2);
+}
+
+/* ---------- 主体 ---------- */
+
+/*
+ * 不设横向内边距、不设 gap：分区自己带 --gut 留白，
+ * 分隔线由 .zone + .zone 画，要跨满整个 popup 宽度。
+ * 这两条一加，发丝线就会缩成一段段悬在中间的横杠，左右各空 14px。
+ */
+.bd {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+
+/*
+ * 代理那一行：下拉框 + 「管理」。
+ * 下拉框原来收到 108px（"代理地址本来就不长"），代价是选项文案被裁成
+ * 「Direct (no pr」。现在整行竖排（见 ui.css 的 .tg-field），下拉框拿满宽度。
+ */
+.proxy-pick .mini-btn {
+  height: 28px;
+  padding: 0 8px;
+  color: var(--text-2);
+}
+
+/* ---------- 容器管理视图（从右侧推入，动画在 shared/ui.css） ---------- */
+
+/*
+ * 浮层打开期间，底层 shell 退出文档流。
+ *
+ * 为什么：浮层是 position:fixed、高度等于窗口，文档高度由"还在流里的东西"决定。
+ * shell 一旦比浮层内容高一截，文档就被 shell 顶高 —— 浮层明明放得下，
+ * popup 却仍然出一条"就差一点点"的滚动条。改成 fixed 后，文档高度只由
+ * body 的 min-height（= 浮层内容高度，见 popup.js fitPopup）决定。
+ * 只写在 popup.css 里：侧边栏是固定高度的 flex 列，不能这么改。
+ */
+html.is-view-open {
+  overflow: hidden;
+}
+
+.app.push-shell.is-pushed {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+/* 保存快照 / 快照行 / 浮层编辑器 / Toast 的样式在 shared/ui.css（侧边栏共用） */
+
+/* ---------- 锁定 ---------- */
+
+.lock {
+  margin-top: 12px;
+  padding: 10px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-weak);
+  border: 1px solid color-mix(in srgb, var(--warn) 20%, transparent);
+}
+
+.lock-txt {
+  font-size: var(--fs-xs);
+  color: var(--warn);
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+
+.lock-row {
+  display: flex;
+  gap: 6px;
+}
+
+.lock-row input {
+  height: 28px;
+  font-size: var(--fs-xs);
+}
+
+/* ---------- 底部 ---------- */
+
+/*
+ * 页脚是**框**的另一头。
+ *
+ * 头部退到 --bg 之后，下面只有一条白纸，底部没有收口 —— 看起来像内容没写完。
+ * 页脚跟着退到 --bg，这一屏就成了「灰框 / 白纸 / 灰框」：上下两道带子说明
+ * 纸在哪里结束，中间那块才是内容。同时它也是真的"元信息"（设置入口、版本），
+ * 不该和账号区用同一种材料。
+ */
+.ft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 横向跟分区同一条线（--gut），分隔线跨满整宽 —— 和 .bd 里的分区一致 */
+  margin: 14px 0 0;
+  padding: 10px var(--gut) 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  font-size: var(--fs-2xs);
+}
+
+.link {
+  color: var(--text-3);
+  padding: 0;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  transition: color 0.14s;
+}
+
+.link:hover {
+  color: var(--text);
+}
+
+.link:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+  border-radius: var(--radius-xs);
+}
+
+.notice {
+  padding: 14px 12px;
+  margin: 12px var(--gut) 0;
+  text-align: center;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.notice.compact {
+  padding: 9px 11px;
+  text-align: left;
+  font-size: var(--fs-2xs);
+  color: var(--warn);
+  background: var(--warn-weak);
+  border-color: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+
+/*
+ * 评价提示。
+ *
+ * 刻意**不用** `.notice.compact` 那套琥珀色：那是"这台机器上有什么做不到"，
+ * 是一条警告；这里只是"愿意的话去留个评价"，把它画成警告等于拿愧疚感换评价。
+ * 所以是中性的：一句话 + 两个链接，和页脚那排链接是同一个视觉级别。
+ *
+ * 一句话一行放不下时折行，两个链接整体挪到第二行（flex-wrap），
+ * 而不是把句子挤成两行再把链接吊在右边。
+ */
+.review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 12px 14px 0;
+  padding: 9px 11px;
+  font-size: var(--fs-2xs);
+  line-height: 1.55;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+.review-t {
+  flex: 1;
+  min-width: 0;
+}
+
+.review-acts {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.review .link {
+  font-size: var(--fs-2xs);
+  color: var(--accent-text);
+}
+
+.review .link.faint {
+  color: var(--text-3);
+}
+
+/* ==================================================================
+   升级弹窗（「这次更新改了什么」）
+   ------------------------------------------------------------------
+   只在版本真的变了时出现一次，所以它不需要"以后还能再打开"的入口 ——
+   想回看的走弹窗底部那个链接去设置页的更新日志栏（同一份数据、同一个渲染）。
+
+   层级 36：高于浮层编辑器（30）与锚定菜单（34），低于 toast（40）——
+   弹窗里点出错误提示时，提示必须能盖在它上面。
+
+   高度按「一屏减去上下各 16px」封顶，正文自己滚：popup 最高 600px，
+   一版三条记录就能把它撑满，撑出去的部分 Chrome 会直接裁掉（不是滚动）。
+   ================================================================== */
+
+.log-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 36;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(9, 11, 17, 0.42);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.log-sheet-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: calc(100vh - 32px);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+
+.log-sheet-hd {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 14px 10px;
+}
+
+/* 标题是「What's new in 2.1.0」这种整句，会折行；折行时右侧按钮贴顶 */
+.log-sheet-t {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+
+.log-sheet-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: -2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.log-sheet-x:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.log-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 14px 4px;
+  /* 弹窗里的条目比设置页紧一档：popup 只有 386px 宽，行高松一点就得多滚半屏 */
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.log-sheet-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px 13px;
+  border-top: 1px solid var(--border);
+}
+
+.log-sheet-ft .link {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  /* 「在官网查看完整更新日志」在德语里要占两行 —— 让它自己换行，
+     而不是把右边的 OK 挤窄（挤窄之后按钮文案也会跟着折）。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: start;
+}
+
+/* ---------- popup 独有的分区调整 ---------- */
+
+/* 去卡片、发丝线、--gut 留白都在 shared/ui.css 里（侧边栏共用同一套）。
+   这里只剩一条 popup 才成立的： */
+
+/* 「当前站点」不再单独写标题：上面的工具栏就是它的标题，
+   再写一遍「这个站点」只是把域名又说一次 */
+.zone-site .zone-hd {
+  display: none;
+}

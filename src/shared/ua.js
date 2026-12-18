@@ -1,0 +1,183 @@
+/**
+ * 浏览器 UA 预设（popup / sidepanel / 后台 / 页面 shim 共用）。
+ *
+ * 一套身份要改三处，缺一处就自相矛盾 —— 而自相矛盾比"没改"更容易被识破：
+ *   1. 请求头 `user-agent`（DNR modifyHeaders，见 isolation.js）；
+ *   2. 请求头 `sec-ch-ua*`（Client Hints，同样是 DNR，值由这里算）；
+ *   3. 页面里的 `navigator.*`（MAIN-world 的 ua-shim，值也由这里算）。
+ *
+ * 所以预设只写一串 UA，其余全从这串里**推**出来（`uaProfile`）：
+ * 平台、是否移动端、Chromium 大版本。推而不是手填，是因为手填的那份迟早
+ * 和 UA 串对不上 —— 那时用户看到的是一半 Windows 一半 macOS 的指纹。
+ *
+ * 存的是预设 id（`session.ua`），不是整串 UA：字符串太长、会漂移，
+ * 而且下拉框里选的就是这个 id，落盘后不必再反查。
+ */
+
+/**
+ * 预设在下拉框里显示的文字。
+ *
+ * `t` 由调用方传进来，而不是在这里 import 词典 —— 这个模块也被后台的 DNR
+ * 规则构建用，后台不该为了一个下拉框去读 `chrome.storage`。
+ * 品牌 + 系统名（Chrome · macOS）不翻译，只有标了 labelKey 的两条跟着界面语言走。
+ */
+export const uaLabel = (preset, t) => (preset.labelKey ? t(preset.labelKey) : preset.label);
+
+export const UA_PRESETS = [
+  // label 是「品牌 + 系统名」，不翻译；labelKey 指给词典，给需要翻的那两条。
+  { id: '', label: 'Don\'t change (browser default)', labelKey: 'ua.default', ua: '' },
+  {
+    id: 'chrome-mac',
+    label: 'Chrome · macOS',
+    ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
+  },
+  {
+    id: 'chrome-win',
+    label: 'Chrome · Windows',
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
+  },
+  {
+    id: 'edge-win',
+    label: 'Edge · Windows',
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0',
+  },
+  {
+    id: 'safari-mac',
+    label: 'Safari · macOS',
+    ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15',
+  },
+  {
+    id: 'iphone',
+    label: 'Safari · iPhone',
+    ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1',
+  },
+  {
+    id: 'android',
+    label: 'Chrome · Android',
+    ua: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36',
+  },
+  {
+    id: 'wechat',
+    label: 'WeChat built-in browser',
+    labelKey: 'ua.wechat',
+    ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.56(0x1800382b) NetType/WIFI Language/zh_CN',
+  },
+];
+
+const BY_ID = new Map(UA_PRESETS.map((p) => [p.id, p]));
+
+/** 预设 id → UA 字符串；未知 id / 空 id 都返回 ''（= 不覆盖）。 */
+export function uaStringFor(id) {
+  const hit = BY_ID.get(String(id || ''));
+  return hit ? hit.ua : '';
+}
+
+/** 预设 id 一定落在已知列表里，否则退回"不修改"。 */
+export function normalizeUaId(id) {
+  const key = String(id || '');
+  return BY_ID.has(key) ? key : '';
+}
+
+/**
+ * GREASE 品牌。真实 Chrome 每次启动会随机挑一个（`Not?A_Brand` / `Not A;Brand`
+ * / `Not)A;Brand` …）并随机排序，为的是防止站点只认某个固定顺序。
+ * 我们固定成一个 —— 随机化能挡住的那类检测，靠一个扩展也挡不住；
+ * 但**不能没有**：少了 GREASE 项本身就是"这不是真 Chrome"的标记。
+ */
+const GREASE_BRAND = 'Not?A_Brand';
+const GREASE_VERSION = '24';
+
+/**
+ * UA 串 → 一套自洽的身份描述。空 id 返回 null（= 什么都不改）。
+ *
+ * `chromium` 决定要不要发 Client Hints：Safari / 微信内置浏览器都不发，
+ * 这时候还留着 `sec-ch-ua` 请求头，等于自己承认"UA 是假的"。
+ */
+export function uaProfile(id) {
+  const ua = uaStringFor(id);
+  if (!ua) return null;
+
+  const ios = /iPhone|iPad|iPod/.test(ua);
+  const android = /Android/.test(ua);
+  const mobile = ios || android || /Mobile\//.test(ua);
+
+  let platform = '';
+  let navPlatform = '';
+  let platformVersion = '';
+  if (ios) {
+    platform = 'iOS';
+    // iPhone 上 Safari 报的是 "iPhone"，微信 webview 也一样
+    navPlatform = /iPad/.test(ua) ? 'iPad' : 'iPhone';
+    platformVersion = (/OS (\d+)_(\d+)/.exec(ua) || []).slice(1, 3).join('.') || '';
+  } else if (android) {
+    platform = 'Android';
+    navPlatform = 'Linux armv81';
+    platformVersion = (/Android (\d+)/.exec(ua) || [])[1] ? `${(/Android (\d+)/.exec(ua) || [])[1]}.0.0` : '';
+  } else if (/Windows/.test(ua)) {
+    platform = 'Windows';
+    navPlatform = 'Win32';
+    platformVersion = '15.0.0';
+  } else if (/Macintosh/.test(ua)) {
+    platform = 'macOS';
+    navPlatform = 'MacIntel';
+    platformVersion = '14.6.1';
+  } else if (/Linux/.test(ua)) {
+    platform = 'Linux';
+    navPlatform = 'Linux x86_64';
+    platformVersion = '6.6.0';
+  }
+
+  const edge = /Edg\/([\d.]+)/.exec(ua);
+  const chrome = /Chrome\/([\d.]+)/.exec(ua);
+  const chromium = !!(edge || chrome);
+  const full = (edge || chrome || [])[1] || '';
+  const major = full.split('.')[0] || '';
+
+  const brands = chromium
+    ? [
+        { brand: 'Chromium', version: major },
+        { brand: edge ? 'Microsoft Edge' : 'Google Chrome', version: major },
+        { brand: GREASE_BRAND, version: GREASE_VERSION },
+      ]
+    : [];
+
+  return {
+    ua,
+    /** 页面里 `navigator.appVersion`：UA 去掉 "Mozilla/" 前缀，和真浏览器一致 */
+    appVersion: ua.replace(/^Mozilla\//, ''),
+    platform,
+    navPlatform,
+    platformVersion,
+    mobile,
+    chromium,
+    brands,
+    fullVersion: full,
+    major,
+    vendor: chromium ? 'Google' : 'Apple Computer, Inc.',
+    maxTouchPoints: mobile ? 5 : 0,
+    architecture: android || ios ? '' : 'x86',
+    bitness: android || ios ? '' : '64',
+    model: android ? ((/Android \d+; ([^)]+?)\)/.exec(ua) || [])[1] || '') : '',
+  };
+}
+
+/**
+ * Client Hints 三个低熵请求头。
+ *
+ * 返回 `{ set: {...} }` 或 `{ remove: [...] }`：
+ * 非 Chromium 身份要**删掉**这三个头，而不是改成空值 —— 真 Safari 根本不发。
+ */
+export function secChHeaders(id) {
+  const p = uaProfile(id);
+  if (!p) return null;
+  if (!p.chromium) {
+    return { remove: ['sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform'] };
+  }
+  return {
+    set: {
+      'sec-ch-ua': p.brands.map((b) => `"${b.brand}";v="${b.version}"`).join(', '),
+      'sec-ch-ua-mobile': p.mobile ? '?1' : '?0',
+      'sec-ch-ua-platform': `"${p.platform}"`,
+    },
+  };
+}
