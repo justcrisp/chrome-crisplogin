@@ -1,23 +1,31 @@
 /**
- * 应用编排层 —— 所有 chrome API 的调用都收敛在这里。
+ * Application orchestration layer. Every chrome API call is funnelled through here.
  *
- * 依赖注入（createApp(chrome)）是刻意的：service-worker.js 只负责把 chrome 传进来，
- * 于是这份真实代码可以被 Node 直接载入、喂假 chrome 做回归测试，
- * 不需要把逻辑抄一份到测试里。
+ * Dependency injection (createApp(chrome)) is deliberate: service-worker.js only
+ * passes chrome in, so the real code can be loaded directly by Node and fed a fake
+ * chrome for regression tests. No logic needs to be copied into the tests.
  *
- * 产品上是四件事，共用同一个底座（"这个域在浏览器里到底留下了什么"）：
+ * The product is four things sharing one foundation (what a domain actually leaves
+ * behind in the browser):
  *
- *   容器 —— 一个可命名的工作容器。
- *           自定义容器 = 当前窗口里的标签页（可选独立普通窗口），用 DNR 虚拟
- *           cookie jar + 页面存储命名空间与其他容器隔离；关闭窗口或关掉该域
- *           最后一个标签页时只清它自己的虚拟数据与历史。
- *           默认容器 = 普通窗口里的标签组，共享 Chrome 默认 cookie store，
- *           按「自动清理」开关结算。
- *           两者都**不使用** Chrome 无痕窗口，也不是 Chrome profile 级隔离。
- *   快照 —— 某个域的全部 cookie + 每个 origin 的 localStorage / sessionStorage。
- *   切号 —— 快照之间切换：存回旧号 → 抹掉 → 灌回新号。
- *   清理 —— 默认容器里关掉该域最后一个标签页就结算；自定义容器按自己的标签页
- *           结算，不碰真实 cookie / 站点数据。
+ *   Container. A named work container.
+ *              A custom container is the tabs in the current window (optionally in
+ *              their own normal window), isolated from other containers with a DNR
+ *              virtual cookie jar and a page-storage namespace. Closing the window
+ *              or the last tab for that domain clears only its own virtual data and
+ *              history.
+ *              The default container is a tab group in a normal window. It shares
+ *              Chrome's default cookie store and settles according to the
+ *              "auto clean" toggle.
+ *              Neither uses Chrome incognito windows, and neither is Chrome
+ *              profile-level isolation.
+ *   Snapshot. All cookies for a domain plus localStorage / sessionStorage for each
+ *             origin.
+ *   Switch.  Move between snapshots: write the old account back, wipe, load the
+ *            new account.
+ *   Cleanup. The default container settles when the last tab for the domain closes;
+ *            a custom container settles by its own tabs and never touches real
+ *            cookies or site data.
  */
 
 import {
@@ -86,46 +94,56 @@ const DEFAULT_SETTINGS = Object.freeze({
   /** 自定义容器是否使用独立窗口；默认在当前窗口打开标签页。 */
   tempNewWindow: false,
   /**
-   * 新标签页开在当前标签页右边（"临近 Tab"）。
-   * 关掉时 Chrome 的默认行为是追加到标签栏最末尾 —— 中间可能隔着别的容器的
-   * 好几个标签页，回头找它得横跨半条标签栏。
+   * Open new tabs to the right of the current tab ("adjacent tabs"). Without
+   * this Chrome appends to the end of the tab strip, and the new tab can be
+   * several containers away, requiring a search across half the strip.
    */
   nearTab: false,
   /**
-   * 界面主题：auto | light | dark。
+   * UI theme: auto | light | dark.
    *
-   * 存在设置里（而不是只认 prefers-color-scheme）是因为用户会想"我在系统深色下
-   * 也把扩展保持亮色"。真正的落地在 `src/shared/theme.js`：每个页面在 <head> 里
-   * 先按 localStorage 的镜像上一遍，避免闪一下白。
+   * Stored in settings rather than following prefers-color-scheme alone,
+   * because a user may want to keep the extension light while the OS is dark.
+   * The actual application is in `src/shared/theme.js`: every page applies a
+   * localStorage mirror in <head> first to avoid a white flash.
    */
   theme: 'auto',
   /**
-   * 切走容器时，把**出口和当前生效出口不一样**的容器的标签页断网。
+   * When switching away from a container, cut network access for tabs of
+   * containers whose egress differs from the active one.
    *
-   * 为什么需要：Chrome 的代理设置全局一份。切到容器 2 之后，容器 1 的后台标签页
-   * 只要发起新连接（视频切片、轮询、API 调用），就会从容器 2 的出口出去 ——
-   * 两个本该分开的账号共用一个 IP。已经建立的连接切不走，但空闲连接会被回收，
-   * 所以"下一个请求"一定会串。
+   * Why: Chrome keeps one proxy setting for the whole profile. After switching
+   * to container 2, background tabs of container 1 that open new connections
+   * (video segments, polling, API calls) leave through container 2's egress,
+   * so two accounts meant to be separate share one IP. Open connections are
+   * not moved, but idle connections are reclaimed, so the next request always
+   * leaks.
    *
-   * 判定看的是**出口是否相同**，不是"配没配代理"：
-   * - 两个容器共用同一条代理时，切来切去并不会串，断它们纯属打扰；
-   * - 反过来"活动容器配了代理、后台容器直连"照样会串（直连容器的请求会从代理出去），
-   *   但那一档的代价是默认容器也跟着断网，所以单独放在 freezeInactive 里让用户选。
+   * The test is whether the egress is the same, not whether a proxy is set:
+   * - two containers sharing one proxy never leak when switching, and cutting
+   *   them is pure noise;
+   * - on the other hand, "active container uses a proxy, background container
+   *   is direct" still leaks, because direct requests leave through the proxy.
+   *   That case also cuts the default container, so it is a separate opt-in
+   *   setting (freezeInactive).
    */
   proxyFreeze: true,
   /**
-   * 连**没配代理**的不活动容器也一起冻结（`proxyFreeze` 的下沉一档）。
+   * Also freeze inactive containers that have no proxy (the lower tier of
+   * `proxyFreeze`).
    *
-   * 默认关：一开就等于"只要在代理容器里，默认容器就上不了网"，打扰面太大。
-   * 打开后语义变成"不活动容器一律断网"，适合"默认容器也不许沾代理出口"的场景。
+   * Off by default: turning it on means the default container has no network
+   * while a proxied container is active, which is too invasive. When on, the
+   * rule becomes "inactive containers have no network at all".
    */
   freezeInactive: false,
   /**
-   * 导入时撞上「同域名 + 同账号名」的快照，怎么处理。
+   * How to handle a snapshot with the same domain and account label on import.
    *
-   * `''` = 每次都问；`'skip'` / `'overwrite'` = 用户勾过「不再提示」，
-   * 以后直接照办。设置页里有一个「恢复询问」把它清回 '' —— 一个永远不再问的
-   * 覆盖开关，用户想改回来时必须有入口，否则他只能重装扩展。
+   * `''` asks every time; `'skip'` / `'overwrite'` means the user checked "do
+   * not ask again". Settings has a "restore prompts" action that clears it
+   * back to ''. A permanent overwrite switch needs a way back, otherwise the
+   * user has to reinstall the extension.
    */
   importConflict: '',
 });
@@ -141,11 +159,14 @@ export function createApp(chrome) {
   const vault = createVault(chrome, store);
 
   /**
-   * 自动生成的名字（快照 1 / 容器 1 / 容器0）跟**扩展自己的界面语言**走，
-   * 不再跟浏览器 UI 语言 —— 用户把界面切成日语，新快照就该叫「スナップショット 1」。
+   * Generated names (snapshot 1, container 1, container 0) follow the
+   * extension's own UI language, not the browser UI language. If the user
+   * switches the UI to Japanese, a new snapshot is called スナップショット 1.
    *
-   * 传函数而不是字符串：界面语言随时能改，而建容器 / 存快照是随时会发生的事。
-   * 后台还没读到存储时（唤醒后的头几十毫秒）退回浏览器语言，至少语种不会错。
+   * Passed as a function rather than a string: the UI language can change at
+   * any time, and containers and snapshots are created at any time. Before the
+   * background has read storage (the first tens of milliseconds after wake),
+   * it falls back to the browser language.
    */
   let browserLocale = 'zh-CN';
   try {
@@ -159,19 +180,22 @@ export function createApp(chrome) {
   const sessions = createSessions(chrome, store, { locale: uiLocale });
   const proxy = createProxyAgent({ chrome, store });
   /**
-   * PRO 授权。**不缓存**它是不是 PRO：`isPro()` 每次读一次 storage.local
-   * （一条小记录），而"降级后界面还亮着 PRO"是这类产品最贵的一类 bug。
-   * 调用点也只有"新增容器 / 存快照 / 存代理 / 打开 PRO 功能"这几处，不是热路径。
+   * PRO license. The PRO state is not cached: `isPro()` reads storage.local
+   * every time (one small record), and showing PRO after a downgrade is one
+   * of the most expensive bugs in this kind of product. Call sites are only
+   * "add container / save snapshot / save proxy / open a PRO feature", not
+   * hot paths.
    */
   const license = createLicense({ chrome, store });
   /**
-   * 功能使用统计（GA4 测量协议）。
+   * Usage analytics (GA4 Measurement Protocol).
    *
-   * 挂在这里而不是各页面：所有功能都收敛到下面的 handleMessage 路由，
-   * 一个钩子就覆盖 popup / 侧边栏 / 设置页 / 右键菜单四个入口。
+   * Wired here instead of in each page: all features go through the
+   * handleMessage router below, so one hook covers popup, side panel, options
+   * and the context menu.
    *
-   * `[analytics]` 没配时它是空操作（enabled = false），一个请求都不发 ——
-   * 所以测试与开发构建不会往 Google 打东西。
+   * When `[analytics]` is not configured it is a no-op (enabled = false) and
+   * sends nothing, so tests and development builds never call Google.
    */
   const analytics = createAnalytics(chrome, {
     getPlan: async () => ((await license.isPro()) ? 'pro' : 'free'),
@@ -200,11 +224,11 @@ export function createApp(chrome) {
   /** 当前自定义容器标签页，用于 webRequest 监听快速过滤，避免每个响应都查 tabmap。 */
   const tempTabIds = new Set();
   /**
-   * windowId -> 上一个活动标签页 id。
+   * windowId -> last active tab id.
    *
-   * Cmd+T 按下的一瞬间，新标签页就已经抢到焦点了 —— 等 `onCreated` 里再去问
-   * "刚才在看哪个标签页"，答案已经是新标签页自己。所以只能一边 `onActivated`
-   * 一边记着。
+   * The moment Cmd+T is pressed, the new tab already has focus. By the time
+   * `onCreated` asks "which tab was the user looking at", the answer is the
+   * new tab itself. So the previous tab has to be recorded on `onActivated`.
    */
   const lastActiveTab = new Map();
 
@@ -259,12 +283,14 @@ export function createApp(chrome) {
   }
 
   /**
-   * 把一个域登记进 `domains` 索引 —— 只登记，不建策略。
+   * Register a domain in the `domains` index. Register only, do not create a
+   * policy.
    *
-   * 设置页的快照列表是**按这份索引遍历**的（见 allProfiles），所以导入进来的
-   * 快照如果不登记，数据在库里、界面上一条都看不见，用户只会以为导入失败。
-   * 不顺手建策略是刻意的：策略意味着"这个域归扩展管、关标签页就清"，而导入
-   * 只是把号放进库，用户还没说要在哪个域上开启托管。
+   * The snapshot list in settings iterates this index (see allProfiles), so an
+   * imported snapshot that is not registered exists in storage but is
+   * invisible in the UI, and the user thinks the import failed. Not creating
+   * a policy is deliberate: a policy means "this domain is managed and cleared
+   * when tabs close", while an import only puts accounts into the store.
    */
   async function indexDomain(domain) {
     const index = new Set((await store.get(KEYS.domains, [])) || []);
@@ -280,8 +306,9 @@ export function createApp(chrome) {
   }
 
   /**
-   * 停用某域的托管：只删策略与 origin 记录，**保留** domains 索引。
-   * 索引保留是为了快照还能被列出/导出 —— 否则快照会变成孤儿数据。
+   * Stop managing a domain: remove the policy and origin records, keep the
+   * domains index so snapshots can still be listed and exported. Otherwise
+   * they become orphan data.
    */
   async function removePolicy(domain) {
     await store.del(KEYS.policy(domain));
@@ -305,12 +332,14 @@ export function createApp(chrome) {
   /* ------------------------------------------------- 授权 / 限额 / 备份 */
 
   /**
-   * PRO 功能闸门。
+   * PRO feature gate.
    *
-   * 界面会先拦一道（点了弹升级引导，而不是先发消息再报错），但**后台必须也拦** ——
-   * 界面上的"不可用"如果只是画上去的，那它就不是限制，只是一个提示。
+   * The UI blocks first (shows the upgrade prompt instead of sending a message
+   * that fails), but the background must block too. A restriction that exists
+   * only in the UI is a hint, not a restriction.
    *
-   * 错误带 `code: 'PRO'`：界面据此决定"弹升级引导"还是"当普通错误 toast"。
+   * The error carries `code: 'PRO'` so the UI can show the upgrade prompt
+   * instead of a plain error toast.
    */
   async function requirePro() {
     if (await license.isPro()) return;
@@ -326,10 +355,11 @@ export function createApp(chrome) {
   }
 
   /**
-   * 还能不能新建容器。
+   * Whether a new container may be created.
    *
-   * 只拦**新增**，从不删存量：降级（退款 / 到期）之后用户已经有的 5 个容器
-   * 必须原样留着 —— 那是他的数据，不是欠费抵押品。
+   * Only new containers are blocked; existing ones are never removed. After a
+   * downgrade (refund or expiry), the 5 containers a user already has must
+   * stay as they are. They are the user's data, not collateral.
    */
   async function assertCanAddContainer() {
     const max = await limitOf('containers');
@@ -367,13 +397,16 @@ export function createApp(chrome) {
   }
 
   /**
-   * 记一次"啊哈时刻"，够条件就把提示点亮。
+   * Record an "aha moment" and flag the prompt once the condition is met.
    *
-   * 什么算啊哈：**存下第 2 条快照**（有号可切了）或**切了 3 次号**（真的用上了）。
-   * 第一次存快照不算 —— 那时候用户还不知道这东西值不值，问了只会换来一个差评。
+   * What counts: saving a second snapshot (there is something to switch
+   * between) or switching 3 times (it is actually in use). The first snapshot
+   * does not count, because at that point the user cannot know whether the
+   * tool is worth it, and asking then earns a bad review.
    *
-   * 只在后台记数，界面只读一个 `due` 布尔值：把"该不该弹"的判断放在一处，
-   * popup 和侧边栏才不会各弹一次。
+   * Counting happens only in the background, and the UI reads one `due`
+   * boolean. Keeping the decision in one place prevents the popup and the
+   * side panel from each prompting once.
    */
   async function noteAha(patch = {}) {
     const st = await readReview();
@@ -407,14 +440,17 @@ export function createApp(chrome) {
   }
 
   /**
-   * 打包一份**完整**的用户数据。
+   * Pack a complete copy of user data.
    *
-   * 装进去的是：设置、默认策略、容器、代理库、站点策略、全部快照（含 cookie 与页面存储）。
-   * **不装**：授权码（席位按设备算，跟着备份走等于把一把码铺到所有机器上）、
-   * 窗口 / 标签组（那是"这台浏览器上一次的样子"）、session 存储里的任何东西
-   * （虚拟 jar、收据、待恢复载荷 —— 浏览器一关就该失效）。
+   * Included: settings, default policy, containers, proxy library, site
+   * policies, all snapshots (cookies and page storage). Excluded: license
+   * codes (seats are per device, and copying them spreads one code to every
+   * machine), window and tab group ids (state of the last browser session),
+   * and anything in session storage (virtual jars, receipts, pending payloads
+   * expire when the browser closes).
    *
-   * 快照库锁着时直接拒绝：解不出载荷，导出来的会是一份"看起来成功、其实空的"备份。
+   * Refused while the snapshot vault is locked: payloads cannot be decrypted,
+   * and the export would look successful but be empty.
    */
   async function backupBundle() {
     const vstate = await vault.state();
@@ -464,17 +500,22 @@ export function createApp(chrome) {
   }
 
   /**
-   * 把一份备份并回库里。
+   * Merge a backup into the store.
    *
-   * 四件事是刻意的：
-   *   1. **只并、不清**：同 id 的容器 / 代理跳过。快照按 `conflict` 处理同名
-   *      （见 writeSnapshots）—— 默认仍然是"一律追加"，只有调用方明确要求
-   *      覆盖 / 跳过时才动已有的那一条。恢复不是"格式化"，用户手里可能已经
-   *      又攒了几条新的。
-   *   2. **窗口与标签组一律清零**：那是上一台机器的窗口 id，在这台机器上指向别的东西。
-   *   3. **不受免费档限额约束**：限额拦的是"手工新增"，而备份恢复是把用户自己的
-   *      数据还给他。挡住的话，降级用户连备份都恢复不了。
-   *   4. **判重在写之前**：调用方要先用 `plan` 拿到同名清单，问过用户再进来写。
+   * Four deliberate choices:
+   *   1. Merge only, never clear: containers and proxies with the same id are
+   *      skipped. Snapshots follow `conflict` for duplicate labels (see
+   *      writeSnapshots); the default is still "append all", and existing
+   *      entries change only when the caller explicitly asks to overwrite or
+   *      skip. Restore is not a format, and the user may have saved new
+   *      entries since the backup.
+   *   2. Window and tab group ids are cleared: they are window ids from
+   *      another machine and point at something else here.
+   *   3. Free tier limits do not apply: limits block manual creation, while a
+   *      restore gives the user their own data back. Blocking it would leave
+   *      downgraded users unable to restore.
+   *   4. Duplicate checks happen before writing: the caller first gets the
+   *      duplicate list from `plan`, asks the user, then writes.
    */
   async function importBundle(bundle, { conflict = 'append' } = {}) {
     const data = assertBundle(bundle);
@@ -494,19 +535,23 @@ export function createApp(chrome) {
     }
 
     /*
-     * 容器 id → 名字：老备份里的 id 可能已经不存在（换了台机器 / 删过容器），
-     * 那时按名字认领。两条都认不出才落到默认容器 —— 总比变成孤儿快照好。
+     * Container id -> name: an id in an old backup may no longer exist (new
+     * machine, deleted container), so fall back to the name. Only when neither
+     * matches does it go to the default container, which is better than an
+     * orphan snapshot.
      *
-     * 解析器在 merge **之后**建：新并进来的容器这时已经在库里了。
+     * The resolver is built after the merge, when newly merged containers are
+     * already in the store.
      */
     const ownerOf = await ownerResolver();
     const written = await writeSnapshots(data.snapshots, { ownerOf, mode: conflict });
 
     /*
-     * 回给界面的必须是**数字**，不是 merge 的原始返回值：
-     * `sessions.merge` 回一个数、`proxy.merge` 回 {added, updated}，
-     * 直接塞进 toast 的 {p} 会渲染成 "[object Object]"。
-     * 代理按"这条备份里的代理都进库了"算总数（新增 + 更新）。
+     * The value returned to the UI must be a number, not the raw merge
+     * result: `sessions.merge` returns a number while `proxy.merge` returns
+     * {added, updated}, and putting that into a toast placeholder renders as
+     * "[object Object]". Proxies count as every proxy in the backup that is
+     * now stored (added + updated).
      */
     return {
       containers,
@@ -523,14 +568,17 @@ export function createApp(chrome) {
   /* ---- 单条快照：导出 / 导入 ---- */
 
   /**
-   * 导出一个账号（一条快照）。
+   * Export one account (one snapshot).
    *
-   * 文件格式**就是**备份信封：同一个 format / fp / 同一道口令下限，只是里面
-   * 只装一条快照。这样两个入口天然互通 —— 单条文件能被「导入数据」吃下，
-   * 整份备份也能被「导入快照」吃下，不需要第二套格式和第二套口令规则。
+   * The file format is the backup envelope: same format, same fp, same
+   * minimum passphrase length, with a single snapshot inside. The two entry
+   * points work with each other's files: a single file imports through
+   * "Import data", and a full backup imports through "Import snapshot",
+   * without a second format or a second passphrase rule.
    *
-   * 口令仍然必填：文件里装的是这个号的完整登录态，导出一个**明文**文件等于
-   * 把 cookie 摊在下载目录里。
+   * A passphrase is still required: the file holds the complete session of
+   * the account, and a plaintext export would leave cookies in the download
+   * folder.
    */
   async function exportSnapshot(domain, id, { sessionId = '', password = '' } = {}) {
     const vstate = await vault.state();
@@ -577,14 +625,16 @@ export function createApp(chrome) {
   }
 
   /**
-   * 把备份里的 owner 认到本机的容器上。
+   * Resolve the owner in a backup to a container on this machine.
    *
-   * 顺序：id → 名字 → 兜底。老备份里的 id 可能已经不存在（换了台机器 / 删过
-   * 容器），那时按名字认领；两条都认不出才落到兜底容器。
+   * Order: id, then name, then fallback. An id in an old backup may no longer
+   * exist (new machine, deleted container), so fall back to the name. Only
+   * when neither matches does it go to the fallback container.
    *
-   * `extraSessions` 是**这份文件自己带的**容器。判重发生在 merge 之前，
-   * 不把它们算进来，文件里新容器名下的快照会一律被当成"兜底容器的"，
-   * 于是同名判定在两个错的地方各比一次。
+   * `extraSessions` are containers carried by the file itself. Duplicate
+   * checks run before the merge, so without them snapshots of new containers
+   * in the file would all be treated as the fallback container's, and the
+   * same-name check would run in the wrong place.
    */
   async function ownerResolver(extraSessions = [], fallback = NORMAL_SESSION_ID) {
     const list = await sessions.list();
@@ -605,11 +655,14 @@ export function createApp(chrome) {
   }
 
   /**
-   * 这批快照里，哪些和库里已有的「同域名 + 同账号名」撞了。
+   * Which snapshots in this batch collide with an existing snapshot of the
+   * same domain and account label.
    *
-   * 只在**同一个容器**里比：两个容器各有一个「工作号」是两回事。
-   * 判据就是用户能看见的那两个字段（站点 + 账号名），不掺 id / 时间戳 ——
-   * 掺了的话"同一个号又导了一次"永远不叫重名，用户每次都会多出一条。
+   * Compared only within one container: two containers each having a "work"
+   * account is not a duplicate. The test uses the two fields the user sees
+   * (site and account label), not ids or timestamps. Otherwise importing the
+   * same account again would never count as a duplicate and would add an
+   * entry every time.
    */
   async function snapshotConflicts(rows, ownerOf) {
     const out = [];
@@ -629,14 +682,17 @@ export function createApp(chrome) {
   }
 
   /**
-   * 把一批快照写进库。`mode` 决定同名时怎么办：
+   * Write a batch of snapshots. `mode` decides what happens on a duplicate
+   * label:
    *
-   *   append    —— 不看名字，一律新增（老行为，只有"不判重"的调用方才用）
-   *   skip      —— 同名保留库里那条，跳过文件里的
-   *   overwrite —— 同名用文件里的载荷替换，**id 不变**
+   *   append    ignore labels and add all (old behavior, used only when the
+   *             caller does not check duplicates)
+   *   skip      keep the stored snapshot, skip the one in the file
+   *   overwrite replace the payload with the file's, keeping the same id
    *
-   * 覆盖必须走 `vault.update`：换 id 会把容器的 active / lastProfile 指针打断，
-   * 界面上就变成"刚导进来的号显示成没在用"。
+   * Overwrite must go through `vault.update`: a new id breaks the active and
+   * lastProfile pointers, and the UI would show the imported account as not
+   * in use.
    */
   async function writeSnapshots(rows, { ownerOf, mode = 'append' } = {}) {
     let imported = 0;
@@ -672,10 +728,12 @@ export function createApp(chrome) {
   }
 
   /**
-   * 读一份备份文件（解密 + 形状检查），失败一律翻成人话再抛。
+   * Read a backup file (decrypt and validate shape). Failures are translated
+   * to plain messages before being thrown.
    *
-   * 导出、导入、单条导入三处共用：`BackupError` 的 message 就是 code
-   * （`passShort` / `foreign`），不翻的话 toast 上会原样出现这些标识符。
+   * Shared by export, import and single-snapshot import. A BackupError
+   * message is its code (`passShort` / `foreign`), and without translation
+   * those identifiers appear verbatim in the toast.
    */
   async function readBackupFile(file, password) {
     try {
@@ -688,15 +746,19 @@ export function createApp(chrome) {
   }
 
   /**
-   * 把 BackupError 的 code 翻成人话，**导出和导入共用这一张表**。
+   * Translate BackupError codes to messages. Export and import share this
+   * table.
    *
-   * `BackupError` 的 message 就是 code 本身（`'passShort'`），因为它住在
-   * `shared/backup.js`，那里没有 `t()` —— 界面语言只有后台知道。所以翻译
-   * 必须发生在**抛给页面之前**：漏翻一处，toast 上就会原样出现 `passShort`
-   * 这种英文标识符（中文界面里尤其扎眼，用户不知道那是什么）。
+   * The message of a BackupError is the code itself (`'passShort'`), because
+   * it lives in `shared/backup.js`, which has no `t()`; only the background
+   * knows the UI language. So translation must happen before the error reaches
+   * the page. One missed spot and the toast shows `passShort`, which is
+   * especially confusing in a Chinese UI.
    *
-   * 以前只翻了导入那一半：导入时口令太短是"至少 8 位。"，导出时同一件事
-   * 却是 `passShort`。同一个 code 两副面孔，就是因为这段逻辑被抄了两遍。
+   * Previously only the import half was translated: a short passphrase on
+   * import said "at least 8 characters", while the same condition on export
+   * showed `passShort`. One code with two faces, because the logic was copied
+   * twice.
    */
   function backupErrorText(e) {
     const map = {
@@ -776,21 +838,24 @@ export function createApp(chrome) {
   /* ------------------------------------------------------------- 容器基础 */
 
   /**
-   * 自定义容器能力。
+   * Custom container capability.
    *
-   * 这里不检测 `chrome.extension.isAllowedIncognitoAccess`，也不创建无痕窗口：
-   * 自定义容器用普通窗口里的标签页 + DNR 虚拟环境承载。普通窗口一定可以创建，
-   * 所以能力固定为 true；独立窗口本身创建失败时 createSession 会退回默认容器。
+   * This does not check `chrome.extension.isAllowedIncognitoAccess` and does
+   * not create incognito windows: custom containers use tabs in a normal
+   * window with a DNR virtual environment. A normal window can always be
+   * created, so the capability is always true; if creating a separate window
+   * fails, createSession falls back to the default container.
    */
   async function isolatedAllowed() {
     return true;
   }
 
   /**
-   * 默认容器使用的真实 cookie store。
+   * The real cookie store used by the default container.
    *
-   * 自定义容器的 cookie 走 isolation.js 的虚拟 jar，不读这个 store；这里保留
-   * 默认 store（"0"）是给默认容器以及部分共享作用域计算用的。
+   * Custom container cookies live in the virtual jar in isolation.js and do
+   * not read this store. The default store ("0") is kept for the default
+   * container and some shared scope calculations.
    */
   async function cookieStoreFor(session) {
     return NORMAL_STORE_ID;
@@ -816,8 +881,9 @@ export function createApp(chrome) {
   }
 
   /**
-   * 窗口关闭时页面已经没了，MAIN-world shim 没法当场执行。
-   * 这里记下 origin + 旧 prefix，等下次该 origin 加载时由 shim 清掉。
+   * When a window closes the page is already gone, so the MAIN-world shim
+   * cannot run on the spot. Record the origin and old prefix here, and the
+   * shim clears it the next time that origin loads.
    */
   async function addPendingStorageCleanup(session, origins) {
     if (!isIsolated(session)) return;
@@ -887,11 +953,12 @@ export function createApp(chrome) {
   /* --------------------------------------------------------------- 代理 */
 
   /**
-   * 这个容器的出口代理（null = 直连 / 不接管）。
+   * The egress proxy of this container (null = direct, not controlled).
    *
-   * 指针指向的条目被删掉时按"直连"处理，**并顺手把指针清掉** ——
-   * 否则界面上会一直挂着一个已经不存在的代理名，用户点了也没有任何反应。
-   * 这和快照指针的规矩一致：写之前先验，验不过就当"没有"。
+   * When the referenced entry was deleted, treat it as direct and clear the
+   * pointer. Otherwise the UI keeps showing a proxy name that no longer
+   * exists and clicks do nothing. Same rule as snapshot pointers: check
+   * before writing, and treat a failed check as absent.
    */
   async function proxyForSession(session) {
     if (!session || !session.proxyId) return null;
@@ -908,8 +975,9 @@ export function createApp(chrome) {
     return {
       id: entry.id,
       name: entry.name,
-      // 'fixed' = 一个出口，'pac' = 一段脚本。界面靠它决定那一行怎么写，
-      // 别拿 scheme 空不空去猜 —— PAC 条目的 scheme 本来就是空的。
+      // 'fixed' is one egress, 'pac' is a script. The UI uses it to decide how
+      // to render the row; do not guess from an empty scheme, because PAC
+      // entries have an empty scheme anyway.
       kind: entry.kind || 'fixed',
       scheme: entry.scheme,
       address: proxyAddress(entry),
@@ -921,8 +989,9 @@ export function createApp(chrome) {
 
   /** 代理库 + 每条被哪些容器用着 + 此刻真正生效的是哪条。 */
   async function proxyPayload() {
-    // 先问一次 Chrome"现在谁在管代理"：service worker 醒来时内存里是空的，
-    // 拿旧缓存回话会把"被别的扩展接管"说成"生效中"。
+    // Ask Chrome again who controls the proxy: a service worker wakes with
+    // empty memory, and answering from a stale cache would report "taken over
+    // by another extension" as "active".
     const state = await proxy.refresh();
     const settings = await getSettings();
     const entries = await proxy.list();
@@ -935,16 +1004,19 @@ export function createApp(chrome) {
     return {
       list: entries.map((p) => ({
         ...proxySummary(p),
-        // 设置页的「编辑」要把这条原样填回表单：地址 / 端口 / 用户名 / 绕过名单
-        // 都得给。少一个，点编辑就等于把那个字段清空 —— 用户以为在改名，
-        // 保存时要么报"地址不能为空"，要么悄悄把认证洗掉。
-        // 密码仍然不给（hasPassword 够了），留空表示不改。
+        // The edit form in settings needs the entry filled back in: host,
+        // port, username and bypass list. Miss one and editing silently
+        // clears that field; saving then either fails with "host is required"
+        // or drops the authentication. The password is still not sent (a
+        // hasPassword flag is enough), and empty means no change.
         host: p.host,
         port: p.port,
         username: p.username,
         bypass: p.bypass,
-        // PAC 条目回填表单要用：脚本地址给出去，脚本**内容**不给（可能上百 KB），
-        // 只给字节数让界面说清"已保存的本地脚本 · 12 KB"，留空 = 不换脚本。
+        // Needed to fill the form for a PAC entry: the script URL is sent,
+        // the script content is not (it can be hundreds of KB), only the byte
+        // count so the UI can say "saved local script, 12 KB". Empty means no
+        // change.
         pacMode: p.pacMode,
         pacUrl: p.pacUrl,
         pacBytes: p.pacData ? p.pacData.length : 0,
@@ -968,12 +1040,15 @@ export function createApp(chrome) {
   }
 
   /**
-   * 换出口是**全局一次性**的动作（Chrome 只有一份代理设置），同一时刻只能有一个在跑。
+   * Changing the egress is a single global action (Chrome has one proxy
+   * setting), so only one may run at a time.
    *
-   * 切容器时会有两条路径同时进来：`activateSession` 的 `.then` 和 `onActivated`
-   * 那条 `enqueue`。它们各自都要读一遍"现在谁该断"，而 `lastFreezeSig` /
-   * `freezeOverride` 是同一份内存记账 —— 交错跑会让 A 刚设好的并集被 B 清掉，
-   * 最后写进 Chrome 的既不是并集也不是收敛值。串起来跑，代价是几十毫秒的排队。
+   * On a container switch two paths arrive together: the `.then` of
+   * `activateSession` and the `enqueue` from `onActivated`. Both read "who
+   * should be blocked now", and `lastFreezeSig` / `freezeOverride` are shared
+   * memory. Interleaving lets B clear the union A just set, and what lands in
+   * Chrome is neither the union nor the settled value. Serializing costs a
+   * few tens of milliseconds of queueing.
    */
   let exitChain = Promise.resolve();
 
@@ -987,21 +1062,26 @@ export function createApp(chrome) {
   }
 
   /**
-   * 换出口 + 重算冻结。这两件事必须一起做，而且**顺序有讲究**：
+   * Change the egress and recompute the freeze. These must happen together,
+   * and the order matters:
    *
-   * 1. 先按"旧的 ∪ 新的"断网（fail-closed）：离开的容器立刻不能上网，
-   *    进来的容器也还断着；
-   * 2. 再换出口：这一刻没有任何容器能发新请求，换出口不会串；
-   * 3. 最后收敛到"新的"：进来的容器放开。
+   * 1. Block the old union new set first (fail-closed): the container left
+   *    cannot use the network, and the container entered is still blocked.
+   * 2. Then change the egress: at that moment no container can send a new
+   *    request, so nothing leaks through the new egress.
+   * 3. Finally settle on the new set: unblock the container entered.
    *
-   * 反过来（先换出口）会留一个窗口：出口已经是 B、断网规则还没生效，
-   * 离开的容器在这几十毫秒里发出的请求就从 B 出去了 —— 正是要防的串。
-   * 先断的代价是进来的容器要多等一次 DNR 写；宁可让它失败一次，也不要串。
+   * The reverse order (change egress first) leaves a window where the egress
+   * is already B while the block rules are not in effect, and requests from
+   * the container left leave through B, which is the leak being prevented.
+   * Blocking first costs the entering container one more DNR write. One failed
+   * request is better than a leak.
    */
   async function applyExitForSessionInner(session) {
-    // 这里**显式**把 session 传下去，不去问"谁是活动标签页"：
-    // 切容器常常是切窗口，`lastFocusedWindow` 要晚一拍才跟上，
-    // 问回来的可能还是上一个容器 —— 那就会把"离开的那一边"算成"正在用的那一边"。
+    // Pass the session explicitly instead of asking for the active tab:
+    // switching containers often switches windows, and lastFocusedWindow lags
+    // by one tick, so the answer may still be the previous container. That
+    // would count the side being left as the side in use.
     await syncNetworkFreeze({ keepPrevious: true, activeSession: session });
     const result = await applyProxyForSession(session);
     await syncNetworkFreeze({ activeSession: session });
@@ -1021,14 +1101,17 @@ export function createApp(chrome) {
   }
 
   /**
-   * 活动标签页跟随 —— 这是"每个容器一个代理"在本项目的落地方式。
+   * Active tab following. This is how "one proxy per container" is
+   * implemented here.
    *
-   * chrome.proxy 是**整个 profile 一份**设置，PAC 也拿不到 tabId，
-   * 所以没有"每个标签页一份代理"的原生能力。这里的规则只有一条：
-   * **谁是活动标签页，就用它所属容器的出口**。切标签页 / 切容器 / 新开页 /
-   * 窗口焦点变化都会重算一次；同一条代理重复写会被 agent 跳过，不会打断连接。
+   * chrome.proxy is one setting for the whole profile, and a PAC script gets
+   * no tabId, so there is no native per-tab proxy. The rule is simple: the
+   * active tab's container decides the egress. Tab switches, container
+   * switches, new tabs and window focus changes recompute it, and writing the
+   * same proxy again is skipped, so connections are not interrupted.
    *
-   * 代价写在 README 里：后台标签页发出的请求走的是当前活动页的出口。
+   * The cost is documented in the README: requests from background tabs use
+   * the active tab's egress.
    */
   async function syncProxyForActiveTab(windowId = 0) {
     if (!proxy.supported()) return null;
@@ -1037,27 +1120,33 @@ export function createApp(chrome) {
   }
 
   /**
-   * 容器的出口标识：没配代理就是直连（`''`）。
+   * The egress id of a container: '' means direct.
    *
-   * 比的是**代理条目的 id**，不是 `host:port`：两条指向同一地址的条目会被当成
-   * 不同出口，多断一次网 —— 宁可多断，也不要在"看着像同一条"上赌。
+   * Compared by proxy entry id, not host:port: two entries pointing at the
+   * same address count as different egresses and cause one extra freeze.
+   * Better to freeze once more than to bet on two entries being the same.
    */
   function exitKeyOf(session) {
     return (session && session.proxyId) || '';
   }
 
   /**
-   * 这些标签页此刻应该断网：**出口和当前生效出口不一样**的容器的标签页。
+   * Tabs that should be blocked now: tabs of containers whose egress differs
+   * from the active egress.
    *
-   * `activeSession` 是"这次换出口换成了谁"。不传才去问 Chrome ——
-   * 换出口的当下必须显式传：`lastFocusedWindow` 要晚一拍才跟上，问回来的可能
-   * 还是上一个容器，于是"该断的"和"不该断的"正好算反。
+   * `activeSession` is the container the egress was just switched to. When
+   * omitted, Chrome is asked. During a switch it must be passed explicitly:
+   * lastFocusedWindow lags by one tick and may still return the previous
+   * container, which computes the blocked and unblocked sets backwards.
    *
-   * 为什么不是"所有后台标签页"：出口相同的容器切来切去并不会串（两个容器共用
-   * 同一条代理是很常见的配置），断它们纯属打扰。
-   * 为什么不是"所有配了代理的容器"：那只堵住了一个方向。"活动容器配了代理、
-   * 后台容器直连"时，后台的请求会从代理出去 —— 同样是串，只是方向相反。
-   * 这一档代价大（默认容器也跟着断网），由 `freezeInactive` 决定要不要打开。
+   * Why not "all background tabs": containers with the same egress never leak
+   * when switching (sharing one proxy is common), and blocking them is pure
+   * noise.
+   * Why not "all containers with a proxy": that covers one direction only.
+   * With "active container proxied, background container direct", background
+   * requests leave through the proxy, which is the same leak in the other
+   * direction. That case is costly (the default container loses network too)
+   * and is controlled by `freezeInactive`.
    */
   async function blockedTabInfo(activeSession = undefined) {
     const settings = await getSettings();
@@ -1073,8 +1162,9 @@ export function createApp(chrome) {
       return [];
     }
 
-    // 一次读好、所有标签页共用：这段正好夹在"换出口"和"断网生效"中间，
-    // 每个标签页各读一次 storage 会把串出口的窗口拉长一个量级。
+    // Read once and share across tabs: this code sits between "egress
+    // changed" and "block rules active", and one storage read per tab would
+    // stretch the leak window by an order of magnitude.
     const pre = { list: await sessions.list(), map: await readTabMap() };
 
     const out = [];
@@ -1084,9 +1174,10 @@ export function createApp(chrome) {
       const session = resolveSessionForTab(tab, pre);
       if (!session) continue;
       const exit = exitKeyOf(session);
-      // 出口一样就不必打扰。当前活动容器自己一定命中这一条（它的出口就是
-      // activeExit），所以不需要再单独判一次"别断自己" —— 那种双保险迟早
-      // 会有一条先失效，留下"看起来有两道、其实只有一道"的假象。
+      // Same egress means no need to interfere. The active container always
+      // matches this rule (its egress is activeExit), so there is no separate
+      // "do not block yourself" check. Double guards like that tend to lose
+      // one side and leave the illusion of two layers.
       if (exit === activeExit) continue;
       // 没配代理的容器：默认不断（会波及默认容器），"全冻结"档才断
       if (!exit && settings.freezeInactive !== true) continue;
@@ -1096,17 +1187,20 @@ export function createApp(chrome) {
   }
 
   /**
-   * 过渡态临时断网集合（换出口时的"旧 ∪ 新"）。
+   * Temporary block set during a transition (the old union new set while
+   * changing egress).
    *
-   * `isolation.buildRules()` 只认这个回调，所以过渡态只能从这里透进去；
-   * 收敛时必须还原成 `null`，否则"按当前活动容器算"就永远失效了。
+   * `isolation.buildRules()` reads only this callback, so the transition can
+   * only enter through here. It must be reset to `null` when settled, or
+   * "compute from the active container" stops working.
    */
   let freezeOverride = null;
   /**
-   * 这次同步"认为谁是活动容器"（`undefined` = 去问 Chrome）。
+   * The container this sync treats as active (`undefined` = ask Chrome).
    *
-   * 和 `freezeOverride` 配套：换出口的那两次同步都必须按**目标容器**算，
-   * 不能各问一次 Chrome —— 两次问到的可能不是同一个容器。
+   * Paired with `freezeOverride`: both syncs during an egress change must
+   * compute for the target container instead of each asking Chrome, because
+   * the two answers may differ.
    */
   let freezeActive = undefined;
 
@@ -1130,11 +1224,12 @@ export function createApp(chrome) {
   }
 
   /**
-   * 此刻 Chrome 里**真的**断着谁。
+   * Who is actually blocked in Chrome right now.
    *
-   * service worker 被回收后内存里没有这份记账，而规则还留在 Chrome 里。
-   * 换出口前要拿它补上"旧集合"，否则重启后第一次切换会把还断着的那批
-   * 提前放开 —— 那一下就是串。
+   * After a service worker restart this record is gone from memory while the
+   * rules remain in Chrome. The old set must be recovered before changing
+   * egress; otherwise the first switch after a restart unblocks the tabs
+   * still blocked, and that moment leaks.
    */
   async function blockedTabsFromChrome() {
     try {
@@ -1154,15 +1249,17 @@ export function createApp(chrome) {
   }
 
   /**
-   * 冻结集合变了才重建 DNR 规则。
+   * Rebuild DNR rules only when the frozen set changed.
    *
-   * `null` 这个初值是有意的：service worker 重启后内存里什么都没有，而 Chrome 里的
-   * 规则还在。如果拿 '' 当"已知为空"，重启后第一次同步就会以为"没有要冻结的"、
-   * 跳过重建，于是旧的断网规则留在那儿 —— 容器切回来了还在断网。
+   * The `null` initial value is deliberate: a restarted service worker has
+   * empty memory while Chrome still holds the rules. If '' meant "known
+   * empty", the first sync after a restart would skip the rebuild, old block
+   * rules would stay, and a container switched back would stay offline.
    *
-   * `keepPrevious` 是给"换出口"用的：把**旧的集合并进来**再写一次。换出口那一瞬间
-   * 进来的容器还没资格上网、离开的容器已经不能再上网，两边都得断着 —— 这是
-   * fail-closed 的过渡态（见 applyExitForSession）。
+   * `keepPrevious` is for egress changes: merge the old set in and write
+   * again. At the moment of the switch the entering container is not allowed
+   * online yet and the leaving one is no longer allowed, so both stay
+   * blocked. This is the fail-closed transition (see applyExitForSession).
    */
   async function syncNetworkFreeze({ keepPrevious = false, activeSession = undefined } = {}) {
     const target = activeSession === undefined ? await activeSessionForWindow(0) : activeSession;
@@ -1204,9 +1301,9 @@ export function createApp(chrome) {
   }
 
   /**
-   * 在 MAIN world 里清掉某容器命名空间下的页面存储。
-   * 必须自包含；storage shim 暴露 window.__crisploginCleanup(entries)，
-   * 内部用原生 Storage / IDB，避免被页面自己的 Proxy 再包一层。
+   * Clear page storage under a container namespace in the MAIN world. Must be
+   * self-contained. The storage shim exposes window.__crisploginCleanup(entries)
+   * and uses native Storage / IDB internally so page proxies do not wrap it.
    */
   function clearIsolatedPageStorage(prefix, shadow) {
     try {
@@ -1219,11 +1316,14 @@ export function createApp(chrome) {
   }
 
   /**
-   * 同步身份标记：`__crisplogin__<token>[;ua=<ua>]`，token 可以为空。
+   * Sync identity marker: `__crisplogin__<token>[;ua=<ua>]`, token may be
+   * empty.
    *
-   * token 只有自定义容器有（默认容器用真实 cookie store，不需要隔离），
-   * 但 UA 是**容器级**的，默认容器同样要让页面 JS 看到假身份。
-   * 两样都没有时返回空串 —— 调用方据此保持 URL / window.name 干净。
+   * Only custom containers have a token (the default container uses the real
+   * cookie store and needs no isolation), but UA is a container-level setting,
+   * so the default container also needs page JS to see the fake identity. When
+   * both are absent the result is an empty string, and the caller keeps the
+   * URL and window.name clean.
    */
   function syncMarker(session) {
     const token = isIsolated(session) ? isolation.sessionToken(session) : '';
@@ -1233,12 +1333,13 @@ export function createApp(chrome) {
   }
 
   /**
-   * 去掉地址里的同步标记（`#__crisplogin__…`）。
+   * Strip the sync marker (`#__crisplogin__…`) from a URL.
    *
-   * 那个 fragment 是扩展自己贴上去的、页面 shim 读到就 replaceState 抹掉，
-   * 但它会**留在标签页的 url 上**（我们读到的就是那一刻的地址）。
-   * 存快照时把它原样存进 startUrl，之后"这个容器有哪些站点"的列表里就会
-   * 冒出一串 token；更要紧的是它属于某个容器的某一次身份，被搬到别处就是错的。
+   * The fragment is added by the extension and removed by the page shim with
+   * replaceState, but it stays on the tab URL we read at that moment. Saved
+   * as startUrl in a snapshot, it would show up as a token in the "sites in
+   * this container" list. Worse, it belongs to one session of one container,
+   * and carrying it elsewhere is wrong.
    */
   function stripSessionFragment(url) {
     const raw = String(url || '');
@@ -1287,15 +1388,17 @@ export function createApp(chrome) {
   }
 
   /**
-   * 首次导航的同步身份标记。
+   * Sync identity marker for the first navigation.
    *
-   * window.name 是最理想的载体，但 Chrome 不一定允许 scripting.executeScript
-   * 注入 about:blank；因此首次导航把标记放在 URL fragment 里，MAIN-world
-   * shim 在 document_start 同步读到，随后 replaceState 去掉标记并把标记
-   * 写回原生 window.name，供后续导航继续使用。
+   * window.name is the ideal carrier, but Chrome does not always allow
+   * scripting.executeScript into about:blank. So the first navigation carries
+   * the marker in the URL fragment, the MAIN-world shim reads it synchronously
+   * at document_start, then replaceState removes it and writes it back to the
+   * native window.name for later navigations.
    *
-   * 标记里除了 token 还带 UA：`<head>` 里 `if (/iPhone/.test(navigator.userAgent))`
-   * 这种同步判断等不了异步消息，假身份必须在页面脚本之前就位。
+   * Besides the token the marker carries the UA: a synchronous check like
+   * `if (/iPhone/.test(navigator.userAgent))` in <head> cannot wait for an
+   * async message, so the fake identity must be in place before page scripts.
    */
   function withSessionFragment(session, url) {
     if (!/^https?:/i.test(url || '')) return url;
@@ -1343,15 +1446,18 @@ export function createApp(chrome) {
   }
 
   /**
-   * DNR 规则只需要 tabId + 自定义容器 id，不需要完整的 tab 对象。
+   * DNR rules need only a tabId and a custom container id, not a full tab
+   * object.
    *
-   * 归属判定必须和扩展自己用的是**同一套**（`resolveSessionForTab`），
-   * 不能只看 tab 记录表：Chrome 回收再重开一个标签页会换 tabId，
-   * 记录表里那一行就成了孤儿。只看表的话，这个标签页会当场"不属于任何自定义容器"，
-   * cookie 注入规则跟着消失 —— 页面重新加载时带着真实 jar 出去，
-   * 用户看到的就是"过一阵子回来，登录态掉了"，而且真实 jar 里的号还会串进去。
+   * Ownership must use the same resolution as the extension itself
+   * (`resolveSessionForTab`), not just the tab record table. When Chrome
+   * discards and reopens a tab the tabId changes and the row becomes an
+   * orphan. Reading only the table would make the tab belong to no custom
+   * container, the cookie injection rules would vanish, the page would load
+   * with the real jar, and the real jar's account would mix in.
    *
-   * `resolveSessionForTab` 还会看窗口、打开者、标签组，正好接住这种情况。
+   * `resolveSessionForTab` also checks the window, opener and tab group,
+   * which covers that case.
    */
   async function listTempTabs() {
     const map = await readTabMap();
@@ -1368,14 +1474,16 @@ export function createApp(chrome) {
   }
 
   /**
-   * UA 覆盖要作用的标签页：`[{ tabId, ua, hints }]`。
+   * Tabs the UA override applies to: `[{ tabId, ua, hints }]`.
    *
-   * 和 listTempTabs 分开：UA 是**容器级**设置，默认容器也吃它；
-   * 而自定义容器的虚拟 cookie jar 只对 isolated 容器有意义。混在一个列表里，
-   * 迟早有人给默认容器的标签页塞一条 remove cookie 的规则。
+   * Kept apart from listTempTabs: UA is a container-level setting, so the
+   * default container uses it too, while the virtual cookie jar only matters
+   * for isolated containers. Mixed into one list, someone would eventually
+   * add a cookie removal rule to a default container tab.
    *
-   * `hints` 是同一套身份的 Client Hints（`sec-ch-ua*`）。必须跟着 UA 一起下发：
-   * 只改 user-agent 不改 sec-ch-ua，服务器一眼就看出两句话不是同一个人说的。
+   * `hints` are the Client Hints (`sec-ch-ua*`) of the same identity and must
+   * be delivered with the UA. Changing only user-agent leaves sec-ch-ua
+   * inconsistent, and the server sees two different stories.
    */
   async function listUaTabs() {
     const map = await readTabMap();
@@ -1392,11 +1500,13 @@ export function createApp(chrome) {
   }
 
   /**
-   * 标签页属于哪个容器：tab 记录 → 打开者 → 自定义容器窗口 → 标签组 → 默认容器。
+   * Which container a tab belongs to: tab record, opener, custom container
+   * window, tab group, default container.
    *
-   * `pre` 是**已经读好**的 `{ list, map }`：冻结判定要给每个标签页算一次归属，
-   * 不复用的话 N 个标签页就是 2N 次 storage 读 —— 而这一步正好卡在"换出口"和
-   * "断网生效"中间，读得越久，串出口的窗口越大。
+   * `pre` is the already read `{ list, map }`: freeze checks compute ownership
+   * per tab, and without sharing, N tabs mean 2N storage reads. This step sits
+   * between "egress changed" and "block rules active", so slower reads widen
+   * the leak window.
    */
   function resolveSessionForTab(tab, pre) {
     const list = pre.list;
@@ -1409,8 +1519,9 @@ export function createApp(chrome) {
       if (hit) return hit;
     }
 
-    // 自定义容器的窗口是独占的，窗口归属优先于 opener：
-    // 否则从普通窗口链过去的新标签页会被 opener 拉回默认容器。
+    // A custom container window is exclusive, so window ownership wins over
+    // the opener. Otherwise a new tab chained from a normal window would be
+    // pulled back into the default container by its opener.
     if (tab.windowId) {
       const hit = list.find((s) => s.mode === 'isolated' && s.windowId === tab.windowId);
       if (hit) return hit;
@@ -1514,26 +1625,33 @@ export function createApp(chrome) {
   }
 
   /**
-   * 这个容器在该域上正在用哪条快照。
+   * Which snapshot this container uses on the domain.
    *
-   * 只读容器自己的记录。以前默认容器还会回落到 policy.activeProfile ——
-   * 那是"域级、大家共用"的指针，正是这一版要拆掉的东西：快照从属于容器，
-   * 指针也必须按容器记，否则 A 容器切了号，B 容器的界面会跟着变。
+   * Reads only the container's own record. The default container used to fall
+   * back to policy.activeProfile, a domain-level pointer shared by everyone,
+   * which is the sharing this version removes. Snapshots belong to containers,
+   * and so must pointers; otherwise switching in container A changes the UI
+   * of container B.
    */
   async function activeSnapshotId(session, domain) {
     return sessions.activeFor(session, domain);
   }
 
   /**
-   * 「这条快照的登录态此刻真的灌在这个容器里」的收据。
+   * Receipt for "this snapshot's session is actually applied in this
+   * container right now".
    *
-   * 指针（`sessions.active`）只是**意图**：它落盘，浏览器重启后还在。
-   * 登录态本体却在自定义容器的虚拟 jar 里（`chrome.storage.session`），
-   * 浏览器一关就没了。两者分开存，就会出现"界面说使用中、页面是登出"。
-   * 收据和 jar 同生共死（都在 session storage），所以它能回答那个问题：
-   * **这一次浏览器里，指针指向的那份东西到底灌进去过没有。**
+   * The pointer (`sessions.active`) is only intent: it is persisted and
+   * survives a browser restart. The session itself lives in the virtual jar
+   * in `chrome.storage.session` and is gone when the browser closes. Stored
+   * separately, they produce "UI says in use, page is signed out". The receipt
+   * lives and dies with the jar (both in session storage), so it answers the
+   * question: was the thing the pointer refers to applied in this browser
+   * session?
    *
-   * 默认容器也记 —— 它的登录态在真实 store 里不会丢，收据恒等，不会触发重灌。
+   * The default container also records it. Its session is in the real store
+   * and never gets lost, so the receipt always matches and no re-apply is
+   * triggered.
    */
   function appliedKey(session, domain) {
     return `${session.id}|${domain}`;
@@ -1557,11 +1675,13 @@ export function createApp(chrome) {
   async function setActiveSnapshot(session, domain, id) {
     if (!session) return;
     await sessions.setActive(session.id, domain, id);
-    // 写指针的同时记收据：调用这条路的都是"登录态与这条快照一致"的时刻
-    // （刚灌完一条、或刚把眼前这个状态存成一条）。
+    // Write the pointer and the receipt together: every caller of this path
+    // is a moment when the session matches the snapshot (just applied one, or
+    // just saved the current state as one).
     await markApplied(session, domain, id);
-    // 「自动快照」记的是"这个容器最近一次真正启用的是哪一条"。
-    // 按容器记，不按域记：别的容器的快照与它无关，也不能被它接走。
+    // "Auto snapshot" records which snapshot this container actually applied
+    // last. Per container, not per domain: other containers' snapshots are
+    // unrelated and must not be picked up.
     if (id) {
       await sessions.setLastProfile(session.id, domain, id);
       // 用户自己又用上了一条快照 → 之前"登出后别自动加载"的禁令解除。
@@ -1576,15 +1696,19 @@ export function createApp(chrome) {
   }
 
   /**
-   * 「这个容器在这个域上**能写的**当前快照」。
+   * "The current snapshot of this container on this domain that may be
+   * written."
    *
-   * active 指针会过期：快照被删了，或者升级前的自定义容器指向一条"大家共用"、
-   * 后来被迁移归到默认容器名下的快照。直接拿它去 update，vault 会以
-   * 「这条快照不属于当前容器」拒掉 —— 可用户只是在保存自己的登录态，
-   * 却看到一句像是越权的报错。
+   * The active pointer can go stale: the snapshot was deleted, or a custom
+   * container before the upgrade pointed at a shared snapshot that was later
+   * moved to the default container. Calling update with it makes the vault
+   * reject with "this snapshot does not belong to the current container",
+   * and the user saving their own session sees an error that looks like a
+   * permission problem.
    *
-   * 所以写之前先确认"存在且属于自己"；不满足就当成没有，并顺手把陈旧指针
-   * 清掉（留着只会让下一次操作再撞一遍同样的错）。
+   * So check "exists and belongs to this container" before writing. If not,
+   * treat it as absent and clear the stale pointer, since keeping it would
+   * only cause the same error on the next action.
    */
   async function writableActiveId(session, domain) {
     if (!session) return '';
@@ -1597,14 +1721,17 @@ export function createApp(chrome) {
   }
 
   /**
-   * 用户手动登出 / 换号 / 手动清除之后，在**本次容器的生命周期内**不再自动加载快照。
+   * After the user signs out, switches account or clears manually, do not
+   * auto-load snapshots for the rest of this container's lifetime.
    *
-   * 不这么做的话，登出会清掉 active，而「自动快照」的条件恰好是"还没用快照"，
-   * 于是下一次页面加载立刻又把刚登出的号灌回来 —— 用户看到的就是"登出无效"。
+   * Without this, signing out clears active, while auto snapshot only checks
+   * "no snapshot in use yet", so the next page load writes the account just
+   * signed out back in. The user sees sign-out having no effect.
    *
-   * 只对这三种"用户主动"的抹除生效；关标签页、恢复快照、启动清理这些自动路径
-   * 不算（那里恰恰需要自动接回上次的号）。禁令在用户自己点了一条快照
-   * （setActiveSnapshot）时解除。
+   * This applies only to those three user-initiated actions; closing tabs,
+   * restoring snapshots and startup cleanup are automatic paths and do not
+   * count (there the last account should be picked up). The ban is lifted
+   * when the user picks a snapshot (setActiveSnapshot).
    */
   async function markManualLogout(session, domain, reason) {
     if (!session) return;
@@ -1615,15 +1742,17 @@ export function createApp(chrome) {
   /* ------------------------------------------------------------ 核心：抹除 */
 
   /**
-   * 抹除某域的一切本地痕迹。
+   * Wipe all local traces of a domain.
    *
-   * 顺序很关键：
-   *   冻结标签页 → 清 cookie → 清站点数据 → (可选)清缓存 → 清历史 → 回填标签页
-   * 先冻结是为了让页面 JS 停下来，否则清完立刻被心跳写回去。
+   * Order matters: freeze tabs, clear cookies, clear site data, optionally
+   * clear cache, clear history, restore tabs. Freezing first stops page JS,
+   * otherwise heartbeats write the session back right after the wipe.
    *
-   * sessionId 为空时作用于所有标签页；指定容器时只冻结/恢复该容器的标签页。
-   * 默认容器清真实 cookie store + browsingData；自定义容器只清自己的虚拟 jar
-   * 和命名空间存储，绝不碰真实 jar。
+   * With an empty sessionId it applies to all tabs; with a container, only
+   * tabs of that container are frozen and restored. The default container
+   * clears the real cookie store and browsingData; a custom container clears
+   * only its virtual jar and namespaced storage and never touches the real
+   * jar.
    */
   async function wipeDomain(domain, opts = {}) {
     const {
@@ -1640,8 +1769,9 @@ export function createApp(chrome) {
 
     const session = sessionId ? await sessions.get(sessionId) : null;
 
-    // 自定义容器走虚拟隔离层：不碰真实 cookie / 真实站点数据，
-    // 否则会把同一域上的默认容器一起清掉。
+    // Custom containers go through the virtual isolation layer and do not
+    // touch real cookies or site data. Otherwise they would clear the default
+    // container on the same domain.
     if (isIsolated(session)) {
       const storedPolicy = await readPolicy(domain);
       const pol = storedPolicy || makePolicy(domain);
@@ -1653,8 +1783,10 @@ export function createApp(chrome) {
 
       const before = await isolation.list(session, domain);
       await clearIsolatedTabStorage(openTabs, session);
-      // 只有标签页/窗口已经关掉时才需要待办。恢复快照、手动 wipe 还会把
-      // 同一个标签页导航回来，这时记录待办会在下次加载时误删刚写回的数据。
+      // A pending cleanup is needed only when the tab or window is already
+      // closed. Restoring a snapshot or a manual wipe navigates the same tab
+      // back, and a pending cleanup would then delete the data just written
+      // on the next load.
       if (recordPending) await addPendingStorageCleanup(session, tabOrigins);
       const frozen = keepTabs ? [] : await tabs.freeze(openTabs);
       await isolation.clearDomain(session, domain);
@@ -1666,8 +1798,9 @@ export function createApp(chrome) {
       if (trackPolicy || storedPolicy) {
         await setPolicy(domain, {
           lastWipeAt: Date.now(),
-          // intentional 是域级的"有意保留"标记，只由主容器结算；
-          // 自定义容器抹除自己的痕迹时不该顺手改它。
+          // intentional is a domain-level "keep on purpose" flag, settled only
+          // by the main container. A custom container wiping its own traces
+          // must not change it.
           ...(session && !session.default ? {} : { intentional: false }),
         });
       }
@@ -1709,8 +1842,9 @@ export function createApp(chrome) {
     // 1. 冻结（先记下要回来的地址）
     const frozen = keepTabs ? [] : await tabs.freeze(openTabs);
 
-    // 2. cookie：先数一遍（清完就数不到了）
-    //    指定容器时只统计默认 store；不指定时保持旧行为，遍历全部 store。
+    // 2. Cookies: count first, because they cannot be counted after clearing.
+    //    With a container, count only the default store; without one, keep
+    //    the old behavior and walk all stores.
     const cookieStoreFilter = session ? NORMAL_STORE_ID : undefined;
     const before = await cookies.list(domain, { storeId: cookieStoreFilter });
     await cookies.purgeByOrigin(origins);
@@ -1763,8 +1897,8 @@ export function createApp(chrome) {
   /* ------------------------------------------------------------ 核心：存档 */
 
   /**
-   * 读当前登录态。
-   * 优先读活着的标签页；标签页已经关了（关标签页自动保存）就用最近一次读到的缓存。
+   * Read the current session. Prefer live tabs; when the tab is already
+   * closed (auto save on tab close), use the most recently read cache.
    */
   async function capturePayload(domain, { allowCache = false, sessionId = '' } = {}) {
     const session = sessionId ? await sessions.get(sessionId) : await defaultSession();
@@ -1825,19 +1959,22 @@ export function createApp(chrome) {
   }
 
   /**
-   * 保存快照。
+   * Save a snapshot.
    *
-   * 快照记在**当前容器**名下（owner）。同名冲突、编号都只看这个容器自己的列表 ——
-   * 别的容器有几条、叫什么，与这里无关。
+   * A snapshot is stored under the current container (owner). Duplicate
+   * labels and numbering look only at this container's own list. How many
+   * snapshots other containers have and what they are called is unrelated.
    *
-   * @param {string} profileId 传了就原地刷新该快照（切号前存回旧号走这条路），否则新建一条
+   * @param {string} profileId when given, refresh that snapshot in place
+   *   (used to save the old account before switching); otherwise create one
    */
   async function snapshotDomain(domain, label, opts = {}) {
     const { profileId = '', allowCache = false, sessionId = '', forceNew = false } = opts;
     const session = sessionId ? await sessions.get(sessionId) : await defaultSession();
     const owner = session ? session.id : '';
-    // 存快照意味着"这个域我要用这个扩展管"，顺带把策略建起来：
-    // 否则关标签页时没有策略可依，存的号会因为"未托管"而被留在浏览器里。
+    // Saving a snapshot means "I want this extension to manage this domain",
+    // so create the policy as well. Without it, closing tabs has no policy to
+    // follow and the saved account stays in the browser as unmanaged.
     await ensurePolicy(domain);
     const openTabs = await tabsForSession(session, domain);
     if (!openTabs.length && !allowCache) {
@@ -1863,8 +2000,10 @@ export function createApp(chrome) {
     };
 
     if (profileId && !forceNew) {
-      // 覆盖更新也是一次"使用"。归属不对时 vault 会抛错 —— 别人的快照写不进去，
-      // 也不会"顺手新建一条"，那等于把一次越权写变成了悄悄多出来的快照。
+      // An overwrite is also a "use". If the owner is wrong the vault throws:
+      // another container's snapshot cannot be written, and nothing is
+      // created instead, which would turn a forbidden write into a silently
+      // added snapshot.
       const updated = await vault.update(domain, profileId, {
         payload,
         identity: hasIdentity ? identity : null,
@@ -1880,10 +2019,11 @@ export function createApp(chrome) {
     }
 
     /*
-     * 免费档：每个容器最多 3 条快照。
+     * Free tier: at most 3 snapshots per container.
      *
-     * 拦在**新建**这一步，不拦覆盖更新 —— 覆盖更新是"同一个号又登了一次"，
-     * 因为库里已经有 3 条就不让人保存最新状态，等于把用户锁在一个旧快照上。
+     * Enforced on creation, not on overwrite. An overwrite means the same
+     * account signed in again, and refusing to save the latest state because
+     * 3 snapshots exist would lock the user to an old snapshot.
      */
     await assertCanAddSnapshot(domain, session);
 
@@ -1915,11 +2055,13 @@ export function createApp(chrome) {
       sessionId: session.id,
     });
     /*
-     * 切号次数是评价提示的另一半判据（见 noteAha）：存下第 2 条说明"有号可切"，
-     * 真的切了 3 次才说明"这东西我用上了"。
+     * Switch count is the other half of the prompt condition (see noteAha):
+     * a second snapshot means there is something to switch between, and 3
+     * actual switches mean the tool is in use.
      *
-     * 只在这里记 —— 自动接上快照（maybeAutoSwitch / maybeAutoRestore）不算：
-     * 那是页面自己发生的，用户没做任何动作，拿它当"用上了"会把提示提前。
+     * Counted only here. Auto resume (maybeAutoSwitch / maybeAutoRestore) does
+     * not count: it happens on its own without a user action, and counting it
+     * would trigger the prompt early.
      */
     const rv = await readReview();
     await noteAha({ switches: (Number(rv.switches) || 0) + 1 }).catch(() => {});
@@ -1927,8 +2069,9 @@ export function createApp(chrome) {
   }
 
   /**
-   * 登出快照：把当前登录态存回快照（可选），然后清空这个容器里的痕迹。
-   * 快照本身保留 —— "登出"不等于"删除记录"。
+   * Sign out of a snapshot: optionally save the current session back to the
+   * snapshot, then clear the traces in this container. The snapshot itself
+   * stays; signing out is not deleting the record.
    */
   async function logoutDomain(domain, { sessionId = '', capture = true } = {}) {
     const session = sessionId ? await sessions.get(sessionId) : await defaultSession();
@@ -1995,13 +2138,16 @@ export function createApp(chrome) {
   }
 
   /**
-   * 把一份登录态（cookie + 页面存储）灌进某个容器，并把标签页落到它上面。
+   * Apply a session (cookies and page storage) to a container and land tabs
+   * on it.
    *
-   * 「切到某条快照」和「带入 + 带状态」共用这一段：存 → 抹 → 灌 → 绑载荷 → 开页。
-   * 两条路只差 payload 从哪来（vault 里的一条 / 另一个容器此刻的样子），
-   * 顺序一步都不能省（自定义容器还得先清命名空间存储），所以只写一份。
+   * "Switch to a snapshot" and "bring with state" share this path: save,
+   * wipe, apply, bind payload, open page. The two only differ in where the
+   * payload comes from (a snapshot in the vault, or the current state of
+   * another container). None of the steps can be skipped (a custom container
+   * also clears namespaced storage first), so there is one implementation.
    *
-   * `url` 是「带入」用的：灌完之后还要把这一页开出来。
+   * `url` is for "bring": after applying, that page is opened too.
    */
   async function applyPayloadToSession(session, domain, payload, opts = {}) {
     const { url = '', anchor = null } = opts;
@@ -2012,11 +2158,12 @@ export function createApp(chrome) {
     const map = await readTabMap();
     const openTabs = allOpenTabs.filter((t) => tabMatchesSession(t, map[t.id], session));
     const tabOrigins = openTabs.map((t) => originOf(t.url || '')).filter(Boolean);
-    // 如果再恢复同一个自定义容器，旧窗口留下的 pending cleanup 不能把刚灌回的
-    // 命名空间存储又删掉。
+    // If the same custom container is restored again, a pending cleanup left
+    // by the old window must not delete the namespaced storage just applied.
     await dropPendingStorageCleanup(session, [...tabOrigins, ...Object.keys(origins)]);
-    // 冻结会把 URL 变成 about:blank，之后就无法在页面里清命名空间存储了，
-    // 所以自定义容器要在冻结前先把页面侧数据清掉。
+    // Freezing changes the URL to about:blank, after which namespaced storage
+    // cannot be cleared from the page. So a custom container clears page data
+    // before freezing.
     if (isIsolated(session)) await clearIsolatedTabStorage(openTabs, session);
     const frozen = await tabs.freeze(openTabs);
 
@@ -2039,8 +2186,10 @@ export function createApp(chrome) {
       await seedFrozenTokens(frozen, session);
       await tabs.reopen(frozen, (u) => withSessionFragment(session, u));
     } else {
-      // 没有可复用的标签页：先开空白页、挂好载荷，再导航，避免 content script 抢跑
-      // （这里也是"新建标签页"，同样受「临近 Tab」管：拿不到发起标签页就退回活动标签页）
+      // No reusable tab: open a blank page, attach the payload, then navigate,
+      // so the content script does not run ahead. This is also a new tab and
+      // follows "adjacent tabs": with no source tab it falls back to the
+      // active tab.
       const near = anchor || (await nearTabAnchor(0));
       const tab = await openInSession(session, 'about:blank', { active: true, near });
       if (tab) {
@@ -2058,9 +2207,10 @@ export function createApp(chrome) {
     }
 
     /**
-     * 「带入」：容器里本来就有这个域的标签页时，上面走的是"就地重开"，
-     * 一个标签页都不会新开 —— 但用户点的是"把这一页带进来"，
-     * 所以这里再补一页，并给它挂上同一份载荷（localStorage 要跟着这一页回填）。
+     * "Bring": when the container already has a tab for this domain, the code
+     * above reopens it in place and opens no new tab. But the user clicked
+     * "bring this page in", so one more tab is opened here with the same
+     * payload, and localStorage is restored into it.
      */
     if (url && frozen.length) {
       const near = anchor || (await nearTabAnchor(0));
@@ -2092,9 +2242,10 @@ export function createApp(chrome) {
   }
 
   /**
-   * 把某个容器在这个域上的登录态换成一条快照。
+   * Switch the session of a container on a domain to one snapshot.
    *
-   * 归属在 vault 里校验：不属于这个容器就直接抛错，没有"借来用一下"的路径。
+   * Ownership is checked in the vault: a snapshot of another container
+   * throws, and there is no "borrow it" path.
    */
   async function restoreDomain(domain, id, opts = {}) {
     const { sessionId = '', tabId = '', url = '', anchor = null } = opts;
@@ -2113,11 +2264,14 @@ export function createApp(chrome) {
   }
 
   /**
-   * 把一个域在某个容器里的**当前状态**搬到另一个容器（界面上的「带入 → 带状态」）。
+   * Move the current state of a domain in one container to another container
+   * ("Bring, with state" in the UI).
    *
-   * 和快照的区别：不落盘、不属于任何容器，搬的就是此刻的 cookie + 页面存储。
-   * 所以它不碰 vault（口令锁着也能用），目标容器也不会因此"使用中"某条快照 ——
-   * 搬过来的这份状态本来就不对应任何一条。
+   * Difference from a snapshot: nothing is persisted and it belongs to no
+   * container. It moves the cookies and page storage as they are right now,
+   * so it does not touch the vault (works while locked), and the target
+   * container does not show a snapshot as in use, because this state matches
+   * no snapshot.
    */
   async function carryState(domain, from, to, opts = {}) {
     if (!from || !to) throw new Error(t('err.noSession'));
@@ -2142,11 +2296,13 @@ export function createApp(chrome) {
   /* ------------------------------------------------------------ 快照视图 */
 
   /**
-   * 快照列表：**只列当前容器自己的**。
+   * Snapshot list: only this container's own snapshots.
    *
-   * 没有容器上下文就返回空数组，而不是"全部快照" —— 面板上的每一行都会直接
-   * 变成可点的切换 / 删除入口，默认值给宽了，迟早有人把别人的快照画到自己名下。
-   * 需要看全量的地方（设置页）走 allProfiles。
+   * Without a container context it returns an empty array rather than all
+   * snapshots. Every row in the panel becomes a clickable switch or delete
+   * entry, and a loose default would eventually render another container's
+   * snapshot as this one's. The settings page uses allProfiles for the full
+   * list.
    */
   async function profilesFor(domain, sessionId = '') {
     const session = sessionId ? await sessions.get(sessionId) : await defaultSession();
@@ -2165,16 +2321,21 @@ export function createApp(chrome) {
   }
 
   /**
-   * 这个容器名下的「账号网址」清单 —— 卡片上「站点」那个入口读的就是它。
+   * The list of account URLs for this container, read by the "Sites" entry on
+   * a card.
    *
-   * 一条 = 一个站 + 这个容器在它上面存过的一个号。同一个站存了两个号就出两行：
-   * 两行的网址一样，差别是点下去之后灌哪条快照，所以行里必须带着快照 id。
+   * One row is one site and one account this container saved on it. A site
+   * with two accounts has two rows: same URL, different snapshot applied on
+   * click, so each row carries the snapshot id.
    *
-   * 只列**自己的**快照（owner 过滤）：别的容器的号在这台机器上确实存在，
-   * 但那是别人的登录态，不该出现在这个容器的菜单里 —— 点下去 vault 也会拒。
+   * Only this container's own snapshots (owner filter). Other containers'
+   * accounts do exist on this machine, but that is their session and must
+   * not appear in this container's menu. The vault would reject the click
+   * anyway.
    *
-   * 网址优先用快照里记的 startUrl（"上次是从这一页存的"），没有就退回站点根。
-   * 老快照没有 startUrl 字段，所以这条回落必须留着。
+   * The URL prefers startUrl from the snapshot (the page it was saved from),
+   * and falls back to the site root. Old snapshots lack startUrl, so the
+   * fallback must stay.
    */
   async function sitesForSession(session) {
     if (!session) return [];
@@ -2200,16 +2361,19 @@ export function createApp(chrome) {
   }
 
   /**
-   * 在某个容器里打开一个站的某一页；如果这个站此前选过快照，先把快照灌进去。
+   * Open a page of a site in a container, applying the site's snapshot first
+   * if one was chosen before.
    *
-   * 三种情况分开处理，因为代价完全不同：
-   *   1. 指定了快照、而且它**还没真的灌进来**（收据对不上）→ 走 restoreDomain，
-   *      它会抹掉容器里这个站的现状、灌快照、再把这一页开出来；
-   *   2. 指定了快照、而且已经在生效 → 什么都不用做，直接开页；
-   *   3. 没有快照（或快照已被删）→ 直接开页，容器里是什么样就是什么样。
+   * Three cases, with different costs:
+   *   1. A snapshot is given and has not been applied yet (receipt does not
+   *      match): use restoreDomain, which wipes the current state of the site
+   *      in the container, applies the snapshot and opens the page;
+   *   2. A snapshot is given and already in effect: open the page;
+   *   3. No snapshot (or deleted): open the page as the container is.
    *
-   * 不这么分的话，每次点一下菜单都要抹一遍登录态再灌回来 —— 那是"切号"的代价，
-   * 而用户只是想"打开这一页"。
+   * Otherwise every menu click would wipe the session and apply it again,
+   * which is the cost of switching accounts, while the user only wants to
+   * open the page.
    */
   async function openSiteInSession(session, { domain, url = '', snapshotId = '', tabId = 0 } = {}) {
     if (!session) throw new Error(t('err.noSession'));
@@ -2232,8 +2396,9 @@ export function createApp(chrome) {
         await updateBadge();
         return { ...report, domain: d, appliedSnapshot: snapshotId, url: target };
       }
-      // 指针可能只是"上次用过"（关页后 active 被清了）：既然这一页要开出来，
-      // 就顺手把它认回来，否则界面会说"没在用"而页面明明是这个号。
+      // The pointer may only be "used last" (active was cleared when tabs
+      // closed). Since this page is being opened, claim it back, or the UI
+      // says "not in use" while the page is clearly that account.
       await setActiveSnapshot(session, d, snapshotId);
     }
 
@@ -2249,10 +2414,11 @@ export function createApp(chrome) {
   }
 
   /**
-   * 全量快照（设置页用）：跨容器、跨域。
+   * All snapshots (for the settings page): across containers and domains.
    *
-   * 每条都带上所属容器名 —— 快照从属于容器之后，"同一个域下两条快照"很常见，
-   * 不标归属的话设置页里两行长得一模一样，删谁都说不清。
+   * Each row carries the name of its container. Once snapshots belong to
+   * containers, two snapshots on one domain are common, and without the
+   * owner the two rows look identical and deleting the right one is unclear.
    */
   async function allProfiles() {
     const index = (await store.get(KEYS.domains, [])) || [];
@@ -2269,8 +2435,9 @@ export function createApp(chrome) {
           ...e,
           display: displayName(e),
           ownerName: owner ? owner.name : t('err.unknownOwner'),
-          // 容器色名：设置页那颗 6px 的归属圆点按它上色（"这个号归哪个容器"）。
-          // 只给色名不给色值 —— 色名 → 色值的表在 shared/colors.js 里，前后端同一份。
+          // Container color name: the 6px owner dot in settings uses it.
+          // Only the name is sent, not the value; the name to value table is
+          // shared/colors.js, one copy for background and pages.
           ownerColor: owner ? owner.color : '',
           ownerMode: owner ? owner.mode : '',
           active: owner ? sessions.activeFor(owner, d) === e.id : false,
@@ -2297,16 +2464,17 @@ export function createApp(chrome) {
 
   async function copyProfile(domain, id, { sessionId = '' } = {}) {
     /*
-     * 复制快照也是**新增**一条，免费档的额度照样要过。
+     * Copying a snapshot is also a new snapshot and counts against the free
+     * tier limit.
      *
-     * 少了这一道，3 条的上限就是纸糊的：点两下「复制」就变成 5 条。
-     * 而"复制"和"保存"在用户眼里是同一件事的两个入口，一个限一个不限，
-     * 比两个都限更让人想不通。
+     * Without this, the limit of 3 is meaningless: two clicks on "Copy" make
+     * 5. And copy and save are two entries for the same thing in the user's
+     * mind; one limited and one not is harder to understand than both limited.
      */
     await assertCanAddSnapshot(domain, { id: sessionId || NORMAL_SESSION_ID });
     const list = await vault.list(domain, { owner: sessionId });
-    // 不在这里判"存不存在"：归属不对时 vault.clone 会给出更准确的错，
-    // 而不是一句含糊的"快照不存在"。
+    // Do not check existence here: with a wrong owner vault.clone gives a
+    // more accurate error than a vague "snapshot does not exist".
     return vault.clone(domain, id, {
       label: defaultSnapshotName(list.map((x) => x.label), uiLocale()),
       owner: sessionId,
@@ -2378,17 +2546,19 @@ export function createApp(chrome) {
       capabilities: capability,
       settings,
       /**
-       * 代理库 + 生效状态。
+       * Proxy library and active state.
        *
-       * 放在 STATUS 里而不是单独一次请求：popup 打开一次只该有一次往返，
-       * 而且"这个容器的出口"和"当前站点"是同一屏上的信息。
+       * Included in STATUS rather than a separate request: the popup should
+       * make one round trip when opened, and "this container's egress" and
+       * "current site" are on the same screen.
        */
       proxies: await proxyPayload(),
       /**
-       * 授权 + 评价提示。
+       * License and review prompt.
        *
-       * 放进 STATUS 而不是让界面再问一次：popup 打开一次只该有一次往返，
-       * 而"我是不是 PRO"决定了同一屏上五个控件的行为（见 popup.js 的 gated()）。
+       * Included in STATUS rather than asked separately: the popup should make
+       * one round trip when opened, and "am I PRO" decides the behavior of
+       * five controls on the same screen (see gated() in popup.js).
        */
       license: await license.state(),
       review: await reviewView(),
@@ -2458,8 +2628,9 @@ export function createApp(chrome) {
     const existing = await existingSessionWindow(session);
     if (existing) return existing;
 
-    // 先开 about:blank，把 DNR 规则装好，再导航到真正的地址。
-    // 否则第一次请求可能在规则装好之前就带着真实 jar 的 cookie 出去了。
+    // Open about:blank first, install the DNR rules, then navigate to the
+    // real address. Otherwise the first request may leave with the real
+    // jar's cookies before the rules are in place.
     const win = await chrome.windows.create({ url: 'about:blank', focused: true });
     await sessions.setWindow(session.id, win.id);
     session.windowId = win.id;
@@ -2503,13 +2674,14 @@ export function createApp(chrome) {
   }
 
   /**
-   * 「临近 Tab」的插入点：`{ windowId, index }`，否则 null。
+   * Insert position for "adjacent tabs": `{ windowId, index }` or null.
    *
-   * 语义跟容器无关：**扩展开出来的每个新标签页都插在当前标签页右边**，
-   * 不跳到标签栏末尾。锚点优先用发起操作的那个标签页（popup / 侧边栏都是从它
-   * 打开的），拿不到就退回窗口里的活动标签页 —— 从右键菜单、快捷键发起的操作
-   * 没有 tabId，但"当前标签页"是确定的。
-   * 关掉这个开关就返回 null，交给 Chrome 追加到末尾。
+   * Not tied to containers: every new tab opened by the extension goes to
+   * the right of the current tab instead of the end of the strip. The anchor
+   * is the tab that started the action (popup and side panel open from it),
+   * falling back to the active tab in the window. Actions from the context
+   * menu or a shortcut have no tabId, but the active tab is still known.
+   * When the setting is off, return null and Chrome appends to the end.
    */
   async function nearTabAnchor(tabId) {
     const settings = await getSettings();
@@ -2556,19 +2728,23 @@ export function createApp(chrome) {
   }
 
   /**
-   * 浏览器自己开的标签页也要贴着当前标签页 —— 这是「临近 Tab」的另一半。
+   * Tabs opened by the browser itself also go next to the current tab. This
+   * is the other half of "adjacent tabs".
    *
-   * 扩展**拦不到** Cmd+T：那是 Chrome UI 的快捷键，没有任何 API 能在标签页
-   * 生出来之前插手（`tabs.create` 那条路只在我们主动开页时才有）。
-   * 唯一能做的是"生出来之后立刻挪"：`onCreated` 里算好位置，`tabs.move` 过去。
-   * 代价是那一瞬间看得见"先在末尾冒出来、再跳过来"。
+   * The extension cannot intercept Cmd+T: it is a Chrome UI shortcut and no
+   * API runs before the tab is created (`tabs.create` only covers tabs we
+   * open ourselves). The only option is to move the tab right after it
+   * appears: compute the position in `onCreated` and call `tabs.move`. The
+   * cost is a visible jump from the end of the strip to its place.
    *
-   * 只接管两类，好跟"启动时恢复标签页"区分开（恢复的页 URL 是真实网页、
-   * 也没有 opener，被下面这两条挡在外面，不会在启动时把标签栏重排一遍）：
-   *   - 有 `openerTabId` 的：⌘/Ctrl 点链接、target=_blank、window.open
-   *   - 新标签页（Cmd+T 开出来的 chrome://newtab）
+   * Only two kinds are handled, to stay apart from "restore tabs on startup"
+   * (restored tabs have real URLs and no opener, so both rules skip them and
+   * the strip is not rearranged on every launch):
+   *   - tabs with an `openerTabId`: Cmd/Ctrl click, target=_blank, window.open
+   *   - new tab pages (chrome://newtab from Cmd+T)
    *
-   * 不动的情况：钉住的、已经在标签组里的、锚点没了、本来就在目标位置。
+   * Left alone: pinned tabs, tabs already in a group, a missing anchor, and
+   * tabs already at the target position.
    */
   async function repositionNewTab(tab) {
     if (!tab || !Number.isFinite(tab.index) || tab.windowId == null) return;
@@ -2602,8 +2778,9 @@ export function createApp(chrome) {
       const pinned = all.filter((t) => t.pinned).length;
       target = Math.max(target, pinned);
     }
-    // 标签栏上没有"缝"：插到某个组的第一格就等于加入那个组。锚点自己是散页时，
-    // 与其让新页莫名其妙进别人的组，不如不搬（留在末尾，用户自己拖）。
+    // The tab strip has no gap: inserting at the first slot of a group means
+    // joining that group. When the anchor is a loose tab, leaving the new tab
+    // at the end is better than dropping it into someone else's group.
     const neighbour = all.find((t) => t.id !== tab.id && t.index === target);
     if (neighbour && Number.isFinite(neighbour.groupId) && neighbour.groupId !== -1) return;
     if (target === tab.index) return;
@@ -2627,9 +2804,11 @@ export function createApp(chrome) {
         (await existingSessionWindow(session)) ||
         (settings.tempNewWindow ? await ensureSessionWindow(session) : null);
 
-      // 关键：自定义容器先开 about:blank，把 tab 归属和 DNR 规则装好，再导航。
-      // 直接在 tabs.create 里带目标 URL 会让第一次请求抢在规则前面。
-      // 独立窗口里的位置由 Chrome 决定，只有"在当前窗口开标签页"才谈得上临近。
+      // Key point: a custom container opens about:blank first, installs tab
+      // ownership and DNR rules, then navigates. Passing the target URL to
+      // tabs.create directly lets the first request run ahead of the rules.
+      // Chrome decides the position in a separate window; adjacency applies
+      // only to tabs opened in the current window.
       tab = await tabs.openUrl('about:blank', {
         windowId: win ? win.id : near ? near.windowId : undefined,
         active,
@@ -2643,8 +2822,9 @@ export function createApp(chrome) {
         }
       }
     } else {
-      // 默认容器没有 token，但配了 UA 的话同样要挂同步标记 ——
-      // 页面里 `<head>` 的同步判断等不了异步消息。
+      // The default container has no token, but with a UA set it still needs
+      // the sync marker: synchronous checks in <head> cannot wait for async
+      // messages.
       tab = await tabs.openUrl(deferUrl ? 'about:blank' : withSessionFragment(session, target), {
         active,
         windowId: near ? near.windowId : undefined,
@@ -2677,9 +2857,11 @@ export function createApp(chrome) {
     await assertCanAddContainer();
     const settings = await getSettings();
     /*
-     * 「自定义容器用新窗口」是 PRO 功能，但**降级时不能报错**：
-     * 开关还亮着、人已经回到免费档，这时建容器应该照常在当前窗口开，
-     * 而不是弹一句"这是 PRO 功能"把人挡在门外 —— 那等于降级之后连建容器都不能用了。
+     * "Custom container in a new window" is a PRO feature, but a downgrade
+     * must not fail here. The switch is still on while the account is back on
+     * free, and creating a container should still open it in the current
+     * window rather than block with "this is a PRO feature". Otherwise a
+     * downgraded user cannot even create a container.
      */
     const useNewWindow = !!settings.tempNewWindow && (await license.isPro());
     // 「临近 Tab」：锚点是发起创建时所在的那个标签页（msg.tabId）。
@@ -2749,8 +2931,9 @@ export function createApp(chrome) {
           if (mode === 'isolated') console.warn('[crisplogin] window creation failed, falling back to the default container', e);
         }
       } else {
-        // 默认：自定义容器在当前窗口开标签页，不创建新窗口。
-        // 多个初始地址时依次右移一格，否则它们会以倒序叠在同一个位置上。
+        // Default: a custom container opens tabs in the current window and
+        // creates no new window. With several start URLs, shift one slot to
+        // the right each time, otherwise they stack in reverse order.
         let i = 0;
         for (const u of initialUrls) {
           await openInSession(session, u, {
@@ -2858,9 +3041,10 @@ export function createApp(chrome) {
     if (running) return running;
 
     const task = activateSessionInner(session, tabId)
-      // 切容器 = 换出口。放在这里而不是 activateSessionInner 的每个分支里：
-      // 它有三条返回路径（已打开 / 自定义容器新开 / 默认容器开空白页），
-      // 漏一条就会出现"切过去了但代理还是上一个容器的"。
+      // Switching containers changes the egress. Done here rather than in
+      // each branch of activateSessionInner: it has three return paths
+      // (already open, new custom container, default container blank page),
+      // and missing one leaves the previous container's proxy in effect.
       .then(async (result) => {
         await applyExitForSession(session);
         return result;
@@ -2897,8 +3081,9 @@ export function createApp(chrome) {
     }
 
     if (assigned.length) {
-      // 窗口里可能有扩展重启后还没落 tabmap 的页面；顺手补登记，
-      // 保证 DNR 继续按这个自定义容器注入。
+      // The window may contain pages that have no tabmap entry after an
+      // extension restart. Register them here so DNR keeps injecting for this
+      // custom container.
       for (const t of assigned) {
         const entry = map[t.id];
         if (!entry || entry.sessionId !== session.id) await assignTabToSession(t, session);
@@ -2915,18 +3100,22 @@ export function createApp(chrome) {
       return session;
     }
 
-    // 默认容器开空白页。「临近 Tab」在这里同样要生效 —— 否则从容器列表点进来
-    // 开的标签页会跑到标签栏末尾，跨过中间那一堆自定义容器的标签页。
+    // The default container opens a blank page. "Adjacent tabs" applies here
+    // too. Otherwise a tab opened from the container list lands at the end of
+    // the strip, past the custom container tabs in between.
     const near = await nearTabAnchor(tabId);
     await openInSession(session, 'about:blank', { active: true, near });
     return session;
   }
 
   /**
-   * 把一个容器名下的快照整份复制到另一个容器名下 —— 复制容器时用。
+   * Copy all snapshots of one container to another container. Used when
+   * copying a container.
    *
-   * 一条失败不能拖垮整次复制：快照库设了口令又没解锁时，加密的那些读不出来，
-   * 但容器本身照样要建出来。所以要如实回报几条没复制成功，别让人以为都搬过去了。
+   * One failure must not fail the whole copy: when the vault has a passphrase
+   * and is locked, encrypted snapshots cannot be read, but the container
+   * itself must still be created. Report how many were not copied instead of
+   * letting the user think everything moved.
    */
   async function copySnapshotsFor(fromOwner, toOwner) {
     if (!fromOwner || !toOwner || fromOwner === toOwner) {
@@ -2945,9 +3134,10 @@ export function createApp(chrome) {
       }
       for (const snap of mine) {
         try {
-          // 名字原样带过去：副本里看到的就是同一份名单。
-          // `clone` 默认会加「副本」后缀，那是"同一个容器里多存一条"用的，
-          // 跨容器复制加上去反而让两边对不上号。
+          // Keep the name as is: the copy shows the same list of names.
+          // `clone` adds a "copy" suffix by default, which is for "one more
+          // snapshot in the same container" and would make the two containers
+          // not match across the copy.
           await vault.clone(domain, snap.id, {
             owner: fromOwner,
             to: toOwner,
@@ -2964,11 +3154,14 @@ export function createApp(chrome) {
   }
 
   /**
-   * 复制容器：开一个配置相同、**快照也一起带过去**的新容器。
+   * Copy a container: open a new container with the same settings and with
+   * its snapshots carried over.
    *
-   * 快照从属于容器（vault 的 owner 是容器 id），所以复制时是把每一条**重新存**
-   * 一份到新容器名下（vault.clone），不是共享同一条 —— 删掉其中一个容器时，
-   * removeByOwner 只清它自己那份，另一个容器里的登录态不会被连坐。
+   * Snapshots belong to containers (the vault owner is a container id), so
+   * copying stores each one again under the new container (vault.clone)
+   * instead of sharing it. Deleting one container then removes only its own
+   * snapshots through removeByOwner, and the other container keeps its
+   * sessions.
    */
   async function copySession(id, tabId = 0) {
     const src = await sessions.get(id);
@@ -2987,10 +3180,12 @@ export function createApp(chrome) {
       await sessions.update(created.id, {
         copiedFrom: src.id,
         startUrls: urls,
-        // 颜色**不跟着源容器走**：副本和原件长得一模一样的话，两个容器在徽标
-        // 和标签组上就再也分不开了 —— 而复制容器本来就是为了并排区分两个身份。
-        // `create()` 已经按「用得最少」挑好了，这里别覆盖它。
-        // 复制容器 = 复制它的"身份"，UA 也要一起带过去，否则副本一打开就露馅
+        // The color does not follow the source container: an identical copy
+        // would be indistinguishable in badge and tab group, and copying a
+        // container is meant to keep two identities apart side by side.
+        // `create()` already picked the least used color; do not override it.
+        // Copying a container copies its identity, so the UA goes along too,
+        // otherwise the copy reveals itself as soon as it opens.
         ua: src.ua,
       });
       const snaps = await copySnapshotsFor(src.id, created.id);
@@ -3020,11 +3215,12 @@ export function createApp(chrome) {
   }
 
   /**
-   * 改容器颜色：徽标 / 标签组 / 卡片圆点同时跟着变。
+   * Change a container color: badge, tab group and card dot all follow.
    *
-   * 三处都从 `session.color` 推出来，所以这里只要落盘 + 把**已经开着**的标签组
-   * 重刷一遍。标签组是按窗口记的，一个容器在几个窗口里就有几个组，
-   * 少刷一个，那个窗口里的组就还是旧颜色。
+   * All three derive from `session.color`, so this only persists the value
+   * and refreshes tab groups that are already open. Tab groups are per
+   * window, and a container has one group per window; missing one leaves the
+   * old color in that window.
    */
   async function setSessionColor(id, color) {
     const updated = await sessions.update(id, { color });
@@ -3047,16 +3243,19 @@ export function createApp(chrome) {
     if (!session) throw new Error(t('err.noSession'));
     if (session.mode === 'isolated' && session.windowId) {
       const windowId = session.windowId;
-      // 主动删容器时标签页还在，先把命名空间存储清掉；关窗事件发生时
-      // 页面已经没了，只能靠下次访问时的 pending cleanup 兜底。
+      // On an explicit container delete the tabs still exist, so clear the
+      // namespaced storage now. When a window closes the page is already
+      // gone, and the pending cleanup on the next visit covers it.
       await clearIsolatedTabStorage(await tabsForSession(session), session);
       try {
         await chrome.windows.remove(windowId);
       } catch {
         /* 窗口可能已经关了 */
       }
-      // 不能只等 windows.onRemoved：事件是异步排队的，如果本函数先删掉容器，
-      // 清理逻辑就找不到它了。这里主动结算一次，事件稍后再跑会自然 no-op。
+      // Do not wait only for windows.onRemoved: the event is queued
+      // asynchronously, and if this function deletes the container first the
+      // cleanup logic cannot find it. Settle here once; the later event
+      // becomes a no-op.
       await handleWindowRemoved(windowId);
     }
 
@@ -3087,8 +3286,9 @@ export function createApp(chrome) {
       }
     }
 
-    // 快照从属于容器：容器没了，它名下的快照没有任何入口能再看到，
-    // 留着只是占空间，还会让"这个域有几条快照"越算越多。
+    // Snapshots belong to containers: once the container is gone they have no
+    // entry point left, only take up space, and keep inflating the snapshot
+    // count of the domain.
     const index = (await store.get(KEYS.domains, [])) || [];
     const owned = [];
     for (const d of index) {
@@ -3115,12 +3315,13 @@ export function createApp(chrome) {
   /* ------------------------------------------------------------ 标签分组 */
 
   /**
-   * 自动分组只服务自定义容器。
+   * Auto grouping serves custom containers only.
    *
-   * 默认容器共享真实 cookie store，标签组对它只是个视觉上的圈选，没有任何
-   * 隔离意义；而且默认容器永远是同一个，把它整窗标签都圈进一个组只会碍事。
-   * 所以界面上默认容器的两个偏好开关是禁用的，这里也必须一致 ——
-   * 否则用户把开关关掉/开着都"看起来没区别"，界面在骗人。
+   * The default container shares the real cookie store, so a tab group is
+   * only a visual marker for it and isolates nothing. And there is only one
+   * default container, so grouping all its tabs is just noise. The two
+   * preference switches for the default container are disabled in the UI, and
+   * this code must match; otherwise toggling them looks like it does nothing.
    */
   function groupingEligible(session) {
     return !!session && session.mode === 'isolated' && session.id !== NORMAL_SESSION_ID;
@@ -3190,10 +3391,12 @@ export function createApp(chrome) {
   }
 
   /**
-   * 关掉「自动标签分组」：把已经归组的自定义容器标签页拆出来，并清掉组记录。
+   * Turn off "auto tab grouping": pull custom container tabs out of their
+   * group and clear the group records.
    *
-   * 只拆"属于这个容器、并且还在这个组里"的标签页 —— 用户自己拖进组的
-   * 别动，那不是这个开关管的事。组被拆空后 Chrome 会自己把组消掉。
+   * Only tabs that belong to this container and are still in this group are
+   * moved. Tabs the user dragged in stay; Chrome removes a group when it
+   * becomes empty.
    */
   async function ungroupAll() {
     const list = await sessions.list();
@@ -3224,10 +3427,13 @@ export function createApp(chrome) {
   /* ---------------------------------------------------------------- 事件 */
 
   /**
-   * 容器变了就要重算 DNR 规则：
-   *   - 自定义容器：cookie 规则跟着"哪些 tab 属于它"走；
-   *   - 设了 UA 的容器（含默认容器）：UA 规则也是按 tabId 下的。
-   * 默认容器平时不需要重算，所以不能无条件调 —— 每次导航都重建几百条规则很贵。
+   * Recompute DNR rules when containers change:
+   *   - custom containers: cookie rules follow which tabs belong to them;
+   *   - containers with a UA (including the default container): UA rules are
+   *     per tabId too.
+   * The default container rarely needs a rebuild, so this must not be called
+   * unconditionally: rebuilding hundreds of rules on every navigation is
+   * expensive.
    */
   async function rulesForSession(session) {
     if (isIsolated(session) || (session && session.ua)) await isolation.scheduleRules();
@@ -3244,13 +3450,15 @@ export function createApp(chrome) {
     else tempTabIds.delete(tabId);
 
     if (!host) {
-      // about:blank / chrome:// 之类：没有归属了，但"这个标签页碰过哪些托管域"必须留着。
-      // 抹除时标签页会被冻到 about:blank，客户端登录最后也会落在本机回调页 ——
-      // 一看到非网页地址就删条目，等于给自己开后门。
+      // about:blank and chrome:// pages have no owner, but the domains a tab
+      // touched must stay. A wipe freezes tabs to about:blank, and local
+      // client logins end on a localhost callback page. Dropping the entry on
+      // any non-web URL would open a back door.
       if (prev || isIsolated(session)) {
-        // 页面自己 window.open 出来的临时标签页，onCreated 时 URL 还是 about:blank。
-        // 先落一条只有 windowId / sessionId 的记录，DNR 才能在下一次请求前
-        // 把这个 tab 的 Cookie 头接管住（存储 shim 仍可能晚一步，见 README）。
+        // A temporary tab opened by window.open has an about:blank URL at
+        // onCreated time. Store a record with windowId and sessionId first so
+        // DNR can take over the Cookie header on the next request. The storage
+        // shim may still be late; see the README.
         map[tabId] = {
           ...(prev || {}),
           host: '',
@@ -3284,9 +3492,11 @@ export function createApp(chrome) {
     if (isNew) {
       domains.push(domain);
       if (domains.length > 8) domains.shift();
-      // 只对"已托管"的域记录 origin（那是落盘的，会一直留着）；
-      // 域名本身只进 session，浏览器关掉就没了，所以照记不误 ——
-      // 否则"先打开站点、后保存账号"这种最常见的顺序，关页时就找不到该清谁。
+      // Record origins only for managed domains (that is persisted and stays).
+      // The domain itself goes only to session storage and is gone when the
+      // browser closes, so always record it. Otherwise the common order of
+      // "open the site first, save the account later" leaves nothing to clear
+      // when the tab closes.
       if (await readPolicy(domain)) await addOrigin(domain, originOf(url));
     }
 
@@ -3304,14 +3514,18 @@ export function createApp(chrome) {
   }
 
   /**
-   * 缓存页面里的 localStorage。
+   * Cache localStorage from the page.
    *
-   * 为什么需要：登出 / 关窗结算时标签页可能已经冻到 about:blank 或者没了，
-   * executeScript 无从下手，只能靠"它还活着的时候读到的那一份"。
-   * 缓存键带上 cookie store，未来接入真正隔离的 store 时也不会互相覆盖。
+   * Why: during sign-out or window-close settlement the tab may already be
+   * frozen to about:blank or gone, so executeScript has nothing to run on.
+   * Only a copy read while the page was alive can be used. The cache key
+   * includes the cookie store, so a future truly isolated store will not
+   * overwrite another one.
    *
-   * 默认容器只在**这个域已经有快照**时缓存：没有快照就没有任何东西会去读它，
-   * 白跑一次注入脚本。自定义容器一律缓存 —— 它的标签页随时可能被冻掉。
+   * The default container caches only when the domain already has a snapshot:
+   * without a snapshot nothing reads it, and injecting the script is wasted
+   * work. Custom containers always cache, because their tabs can be frozen at
+   * any time.
    */
   async function refreshStorageCache(tab) {
     const host = hostOf((tab && tab.url) || '');
@@ -3361,11 +3575,13 @@ export function createApp(chrome) {
   }
 
   /**
-   * 打开某域时自动切到设置页里配的那条快照（policy.autoSwitch / autoProfile）。
+   * When a domain opens, switch to the snapshot configured in settings
+   * (policy.autoSwitch / autoProfile).
    *
-   * 只在"当前快照不是它"时才灌一次。灌完 activeSnapshot 就是它了，
-   * 之后正常翻页不会反复冻结标签页重新登录；手动登出会清掉 active，
-   * 下次再打开才又会自动切过去。
+   * It applies once, only when the current snapshot is not the target. After
+   * applying, activeSnapshot is the target, so normal navigation does not
+   * repeatedly freeze tabs and sign in again. Manual sign-out clears active,
+   * and the next open switches again.
    */
   async function maybeAutoSwitch(tab) {
     const host = hostOf((tab && tab.url) || '');
@@ -3381,9 +3597,11 @@ export function createApp(chrome) {
     const current = await activeSnapshotId(session, domain);
     if (!shouldAutoSwitch(pol, current)) return;
 
-    // 「自动切到 X」是域级设置，但快照只属于一个容器：不是本容器的就跳过。
-    // 区分两种情况 —— 目标还在别人手里（跳过就好），和快照真没了（关掉设置，
-    // 否则每次打开这个域都空转一次）。
+    // "Auto switch to X" is a domain-level setting, but a snapshot belongs to
+    // one container: skip it when it is not this container's. Two cases:
+    // the target is still owned by someone else (skip), and the snapshot is
+    // really gone (turn the setting off, otherwise every open of this domain
+    // does nothing).
     const owned = await vault.list(domain, { owner: sessionId });
     if (!owned.some((s) => s.id === pol.autoProfile)) {
       const all = await vault.list(domain);
@@ -3409,24 +3627,32 @@ export function createApp(chrome) {
   }
 
   /**
-   * 页面加载完成时该做什么：先把"说了在用、其实没灌"的补上，再考虑「自动快照」。
+   * What to do when a page finishes loading: first re-apply "says in use but
+   * was never applied", then consider "auto snapshot".
    *
-   * 只对**自定义容器**生效：默认容器是浏览器的主容器，登录态该由用户自己掌控，
-   * 不该因为"上次用过"就被自动换掉（换号会抹掉它当前的登录态）。
+   * Only for custom containers: the default container is the browser's main
+   * container, and its session should stay under the user's control, not be
+   * replaced because it was "used last time" (switching wipes its current
+   * session).
    *
-   * 指针按容器记（sessions.lastProfile）。以前它是域级的 lastProfile，
-   * 谁最后用就指向谁的快照 —— 快照从属于容器之后，那等于把别人的登录态
-   * 接到这个容器里来。
+   * The pointer is per container (sessions.lastProfile). It used to be a
+   * domain-level lastProfile where whoever used it last owned the pointer.
+   * Once snapshots belong to containers, that would pull another container's
+   * session into this one.
    *
-   * 两条路的区别只在于"凭什么灌"：
-   *   ① **补齐**（reconcile）：指针说在用某条，但这次浏览器里从没灌进去过
-   *      （收据对不上）→ 照指针再灌一遍。这条不看策略开关：指针是用户自己
-   *      选过的，界面既然写着「使用中」，就得让它真的成立。
-   *   ② **自动快照**：指针是空的，但「上次用过」还在 → 按开关决定接不接。
+   * The two paths differ only in what justifies applying:
+   *   1. Reconcile: the pointer says a snapshot is in use, but it was never
+   *      applied in this browser session (receipt does not match), so apply
+   *      it again from the pointer. This ignores the policy switch: the
+   *      pointer was chosen by the user, and the UI saying "in use" must be
+   *      true.
+   *   2. Auto snapshot: the pointer is empty but "used last" is known, so
+   *      apply it according to the switch.
    *
-   * 顺序不能反：① 处理的是"已经选好了"的情况，② 处理的是"还没选"的情况。
-   * 反过来的话，② 的 `!currentId` 判据会在指针非空时直接把 ① 挡在门外 ——
-   * 那正是"界面显示使用中、页面却是登出状态"这个 bug 的成因。
+   * The order cannot be reversed: case 1 handles "already chosen", case 2
+   * handles "not chosen yet". Reversed, the `!currentId` check of case 2
+   * blocks case 1 when the pointer is set, which is exactly the bug "UI says
+   * in use, page is signed out".
    */
   async function maybeAutoRestore(tab) {
     const host = hostOf((tab && tab.url) || '');
@@ -3468,19 +3694,25 @@ export function createApp(chrome) {
   }
 
   /**
-   * 补齐：指针说这个容器正在用某条快照，但这份登录态其实不在容器里。
+   * Reconcile: the pointer says this container uses a snapshot, but the
+   * session is not actually in the container.
    *
-   * 什么时候会这样：
-   *   - 浏览器重启 —— 指针落盘还在，虚拟 jar 和收据都在 session storage，一起没了；
-   *   - 标签页被 Chrome 回收（Memory Saver）后重开，容器归属没跟上，
-   *     页面用真实 jar 加载了一次（登录态看起来就是"掉了"）；
-   *   - 从上一版升上来 —— 老版本只写指针，没有收据。
+   * When this happens:
+   *   - browser restart: the pointer persists while the virtual jar and
+   *     receipt live in session storage and are gone;
+   *   - a tab discarded by Chrome (Memory Saver) and reopened without
+   *     ownership, so the page loaded with the real jar and the session
+   *     looks gone;
+   *   - upgrade from the previous version: the old version wrote only the
+   *     pointer, with no receipt.
    *
-   * 三种情况的共同点是"指针还在、东西没了"，而修法只有一条：照指针再灌一遍。
-   * 用户自己也是这么救回来的（新建一条再切回旧的），只是不该让人手动做。
+   * All three share "pointer present, data gone", and there is one fix:
+   * apply again from the pointer. Users rescue themselves the same way
+   * (create a new snapshot and switch back), but they should not have to.
    *
-   * 灌之前要确认这条快照还在、还属于这个容器；不满足就把指针清掉 ——
-   * 让界面回到诚实的"没有使用中"，而不是一直挂着一个不存在的号。
+   * Before applying, confirm the snapshot exists and belongs to this
+   * container. Otherwise clear the pointer so the UI returns to "not in use"
+   * instead of showing a snapshot that does not exist.
    */
   async function reconcileActiveSnapshot(session, domain, id, tab) {
     if (!needsSnapshotReapply({ currentId: id, appliedId: await appliedSnapshotId(session, domain) })) {
@@ -3500,15 +3732,17 @@ export function createApp(chrome) {
     try {
       await restoreDomain(domain, id, { sessionId: session.id, tabId: tab && tab.id });
     } catch (e) {
-      // 口令锁着 / 页面正在跳转：这次没补上，下次加载再试。
-      // 指针不动 —— 用户选的东西还在，只是暂时灌不进去。
+      // Vault locked or page navigating: not applied this time, retry on the
+      // next load. The pointer stays: the user's choice still exists, it just
+      // cannot be applied right now.
       console.warn('[crisplogin] reconcile snapshot failed', e);
     }
   }
 
   /**
-   * 8 秒防抖：restore 会冻结并重载页面，重载又会走到这里。
-   * 没有这道闸，一次失败的重灌就能把标签页卡在"加载 → 重载"的循环里。
+   * 8 second debounce: restore freezes and reloads the page, and the reload
+   * runs this again. Without this gate, one failed re-apply can trap the tab
+   * in a load and reload loop.
    */
   async function claimRestoreSlot(key) {
     const guard = (await store.sessionGet(KEYS.switchGuard, {})) || {};
@@ -3534,9 +3768,10 @@ export function createApp(chrome) {
   }
 
   /**
-   * 全浏览器里还有多少个该域标签页。
-   * 同时看 session 记录和真实打开的标签页：前者覆盖被冻到 about:blank 的页面，
-   * 后者覆盖"扩展安装前就已经开着"的页面。
+   * How many tabs for this domain exist in the whole browser. Both the
+   * session records and real open tabs are checked: the former covers pages
+   * frozen to about:blank, the latter covers pages opened before the
+   * extension was installed.
    */
   async function countAnywhere(domain, map) {
     const recorded = await countRemaining(domain, null, map);
@@ -3557,10 +3792,12 @@ export function createApp(chrome) {
       : await defaultSession();
     const temporary = !!(session && session.mode === 'isolated');
 
-    // 一个标签页可能先后经过好几个域。最典型的是本地客户端登录：
-    // 从 accounts.google.com 登录 → 授权码跳回 127.0.0.1:8085 → 关掉这个标签页。
-    // 只按"最后停在哪个地址"判断，Google 的登录态就会被留在浏览器里。
-    // 默认容器里没设策略的域直接跳过；自定义容器则按"关掉即清"处理。
+    // One tab can visit several domains. The typical case is local client
+    // login: sign in at accounts.google.com, the code redirects to
+    // 127.0.0.1:8085, then the tab is closed. Looking only at the final
+    // address would leave the Google session in the browser. Domains without
+    // a policy in the default container are skipped; a custom container
+    // treats them as clear on close.
     const touched = Array.isArray(entry.domains)
       ? entry.domains
       : entry.domain
@@ -3577,9 +3814,10 @@ export function createApp(chrome) {
         if (remainingInSession > 0) continue;
       }
 
-      // 自定义容器的数据在虚拟 jar / 命名空间里，和其他容器不共享，
-      // 所以不需要先等"全浏览器没有该域标签页"；只要本容器在这个域上没有
-      // 剩余标签页，就可以清掉它自己的那一份。
+      // Custom container data lives in the virtual jar and namespace, not
+      // shared with other containers, so there is no need to wait for "no tab
+      // of this domain in the whole browser". Once this container has no tabs
+      // left on the domain, its own copy can be cleared.
       const remainingAnywhere = temporary ? 0 : await countAnywhere(domain, map);
 
       // 默认容器：还有别的窗口/容器开着同一个域，不能动共享的 cookie 和站点数据。
@@ -3588,10 +3826,12 @@ export function createApp(chrome) {
       // 自定义容器不依赖 autoWipe：关闭即清是它的定义。
       const shouldWipe = temporary || (pol && shouldWipeOnClose(pol, 0));
       if (!shouldWipe) {
-        // 不清 cookie / 站点数据，但「访问时不留历史」这个承诺还得兑现。
-        // `handleVisit` 现在只在"没有标签页开着这个地址"时才删，而这里正是那个
-        // 时刻（该域在这个容器上已经没有标签页了），所以补上这一步，
-        // 免得用户只勾了「访问时不留历史」而没勾「自动清理」时历史反而留下来了。
+        // Cookies and site data are not cleared, but the promise of "no
+        // history when visiting" must still hold. handleVisit deletes only
+        // when no tab has the address open, and this is that moment (the
+        // container has no tab of the domain left), so do it here. Otherwise
+        // a user who enabled only "no history on visit" and not "auto clean"
+        // would keep the history.
         if (pol && pol.wipeHistory) await history.purge(domain);
         continue;
       }
@@ -3615,8 +3855,9 @@ export function createApp(chrome) {
   }
 
   /**
-   * 自定义容器已经结束的域：清历史、必要时清共享数据。
-   * map 是删除完已关闭标签页之后的快照，用来判断"同一个容器还有没有别的窗口"。
+   * Domains a custom container has finished: clear history and, when needed,
+   * shared data. map is the snapshot after closed tabs were removed, used to
+   * tell whether the same container has another window.
    */
   async function settleTemporaryDomains(session, domains, map, reason, origins = []) {
     for (const domain of domains) {
@@ -3748,9 +3989,9 @@ export function createApp(chrome) {
   }
 
   /**
-   * 这个地址此刻是不是还开在某个标签页里（含正在加载的 pendingUrl）。
-   *
-   * 查不到时返回 true —— 宁可少删一条历史，也不要动页面的前进/后退栈。
+   * Whether this address is still open in some tab right now (including
+   * pendingUrl). Returns true when unknown: better to keep one history entry
+   * than to disturb the back and forward stack of a page.
    */
   async function isOpenInAnyTab(url) {
     try {
@@ -3769,17 +4010,19 @@ export function createApp(chrome) {
     if (!pol || !pol.wipeHistory) return;
 
     /*
-     * ⚠ 这个地址还开在标签页里时**不能删**。
+     * Do not delete an address while it is still open in a tab.
      *
-     * `chrome.history.deleteUrl` 删的不只是历史库那一条：它会把同一个 URL 的
-     * 会话历史条目（前进/后退栈）一起摘掉。页面自己发起的 `history.back()` /
-     * `go(-1)` 就会跳格 —— GSC 提交站点地图后那个 HTML 对话框，它压进一条同 URL
-     * 的 modal 条目、关闭时 `go(-1)` 撤掉它；前一条被我们删了，于是一次 `go(-1)`
-     * 直接退到控制台首页，GSC 再补一枪就退到了历史根（新标签页）。
+     * `chrome.history.deleteUrl` removes not only the history entry: it also
+     * drops the session history entry (back and forward stack) for the same
+     * URL. Page scripts calling `history.back()` / `go(-1)` then jump the
+     * wrong step. The HTML dialog in GSC after submitting a sitemap pushes a
+     * same-URL modal entry and closes it with `go(-1)`; with the previous
+     * entry deleted, one `go(-1)` lands on the console home page, and one
+     * more goes to the start of history (new tab).
      *
-     * 所以：开着就先留着，等这个容器在该域上的标签页全关掉之后，
-     * `wipeDomain(purgeHistory)` 再统一清 —— 那时候没有任何页面的前进/后退栈
-     * 还依赖它，删了也不会改变任何网页的行为。
+     * So keep it while the tab is open, and let `wipeDomain(purgeHistory)`
+     * clear it once all tabs of this container on the domain are closed. At
+     * that point no page back or forward stack depends on it.
      */
     if (await isOpenInAnyTab(item.url)) return;
 
@@ -3812,14 +4055,17 @@ export function createApp(chrome) {
       const session = await sessionForTab((active && active[0]) || null);
       await chrome.action.setBadgeText({ text: session ? badgeText(session.name) : '' });
       /*
-       * 徽标底色 = 容器的颜色，和标签组是同一个色值。
+       * Badge background is the container color, the same value as the tab
+       * group.
        *
-       * 这是"切了容器看不出来"的另一半：文字改成"首字 + 编号"之后，
-       * `Container 0` 和 `Container 1` 仍然只差最后那一位数字，
-       * 颜色才是那个不用读就认得出来的信号。
+       * This is the other half of "cannot tell which container is active":
+       * after text becomes "first letter + number", Container 0 and Container
+       * 1 still differ only in the last digit, and color is the signal you
+       * recognize without reading.
        *
-       * 没有容器上下文（about:blank、chrome:// 之类）时退回中性灰 ——
-       * 别沿用上一个容器的颜色，那会让人以为这一页也在那个容器里。
+       * Without a container context (about:blank, chrome://) fall back to
+       * neutral gray. Do not reuse the previous container's color, which
+       * would suggest this page is in that container.
        */
       const hex = (session && GROUP_HEX[session.color]) || '#5F6368';
       if (chrome.action.setBadgeBackgroundColor) {
@@ -3852,9 +4098,10 @@ export function createApp(chrome) {
     create({ id: 'dc:open', title: t('menu.openLink'), contexts: ['link'] });
     create({ id: 'dc:page', title: t('menu.openPage'), contexts: ['page'] });
     for (const s of list) {
-      // 副标题只说明"这一条用不用虚拟 jar"。默认那条写「默认」而不是「普通」：
-      // 「普通」读起来像"普通/高级"的档次差别，而它真正的身份是"没有单独隔离、
-      // 就是浏览器本来那个" —— 也就是默认。
+      // The subtitle only says whether this entry uses a virtual jar. The
+      // default one says "Default" rather than "Normal": "Normal" reads like
+      // a tier (normal vs advanced), while its real identity is "not
+      // isolated, the browser's own store", which is the default.
       const suffix = s.mode === 'isolated' ? t('menu.modeIsolated') : t('sess.badgeDefault');
       create({
         id: `dc:open:${s.id}`,
@@ -3877,29 +4124,33 @@ export function createApp(chrome) {
   }
 
   /**
-   * 从右键菜单打开**浏览器自己的侧边栏** —— **必须同步调**。
+   * Open Chrome's own side panel from the context menu. This must be called
+   * synchronously.
    *
-   * `chrome.sidePanel.open()` 只认用户手势，而手势令牌不能跨 `await`。
-   * 以前这一句是写在 `handleMenuClick()` 里的，而那个函数由 `enqueue()` 的
-   * Promise 链驱动（链路前面还读了 storage）—— 轮到它时手势已经作废，
-   * Chrome 直接拒绝，`catch` 里只留一句 console.warn。界面上表现就是
-   * 「CrispLogin：容器侧边栏」点了没反应，连报错都看不到。
+   * `chrome.sidePanel.open()` requires a user gesture, and the gesture token
+   * does not survive `await`. This call used to live in `handleMenuClick()`,
+   * which runs on the Promise chain of `enqueue()` (after storage reads).
+   * By then the gesture is gone, Chrome rejects, and the catch only logs a
+   * console.warn. The UI shows the menu item doing nothing, with no error.
    *
-   * 现在在 onClicked 监听器里第一句就调，并且：
+   * Now it is the first call in the onClicked listener, and:
    *
-   *   - **先按 tabId 开**。右键点的就是那一页，语义上比"猜窗口"精确；
-   *     `info.windowId` 在个别版本 / 上下文里可能是空的，而 `open({})` 拿不到
-   *     任何目标，必然被拒 —— 那才是"点了却开出一个标签页"的真正来源。
-   *   - **两次尝试在同一拍里一起发**。手势令牌只在这一拍有效：等第一次被拒
-   *     （promise 落到 catch 时已经过了好几个微任务）再试第二次，第二次注定
-   *     也是"没有手势"，于是永远掉进"开一个标签页"那一档 —— 用户看到的
-   *     就是一页而不是侧边栏。两次调用本身幂等（同一个窗口里打开同一个面板），
-   *     都成功也只是重复"打开"一次。
-   *   - 两个参数都失败才退回"开一个标签页"，并且**把原因带过去**（`?why=`），
-   *     由那个页面自己说清楚"为什么你看到的是一页而不是侧边栏"。
-   *     静默降级等于让下一次同样的报障再发生一遍。
+   *   - Open by tabId first. The right click is on that page, which is more
+   *     precise than guessing a window. `info.windowId` can be empty in some
+   *     versions or contexts, and `open({})` has no target and is always
+   *     rejected, which is the real source of "clicked and got a tab".
+   *   - Fire both attempts in the same tick. The gesture token is valid only
+   *     in this tick: waiting for the first rejection (a promise catch takes
+   *     several microtasks) leaves the second attempt without a gesture too,
+   *     so it always falls into "open a tab". Both calls are idempotent (same
+   *     panel in the same window), so both succeeding just opens it once.
+   *   - Only when both fail, fall back to opening a tab, and pass the reason
+   *     (`?why=`) so that page can explain why the user sees a page instead
+   *     of the side panel. Silent fallback makes the same bug report happen
+   *     again.
    *
-   * 返回值只挂 then/catch，不 await：`await` 会让手势在真正调用时已经过期。
+   * The return value only gets then/catch, no await: `await` would let the
+   * gesture expire before the call.
    */
   function openSidePanelFromGesture(info, tab) {
     if (!chrome.sidePanel || !chrome.sidePanel.open) {
@@ -3950,10 +4201,10 @@ export function createApp(chrome) {
   }
 
   /**
-   * 兜底：把侧边栏页面当普通页面开出来。
+   * Fallback: open the side panel page as a normal tab.
    *
-   * `why` 会带进地址栏，那个页面读到之后会当场解释一句 —— 用户至少知道
-   * "这不是我点错了"，也顺手把原因告诉了报障的人。
+   * `why` is passed in the URL and the page explains it on load, so the user
+   * knows it is not their mistake and the reporter gets the reason.
    */
   function openSidePanelPage(why) {
     try {
@@ -3986,16 +4237,21 @@ export function createApp(chrome) {
   /* -------------------------------------------------------------- 启动 */
 
   /**
-   * 老数据迁移：快照从"容器之间共用"改成"从属于一个容器"。
+   * Data migration: snapshots move from "shared between containers" to
+   * "belonging to one container".
    *
-   * 四件事，都只在启动时做一次：
-   *   1. 没有 owner 的快照归给默认容器 —— 老版本没有归属信息，而这些快照
-   *      多半就是在默认容器里建的。不迁移的话它们会永远列不出来。
-   *   2. 策略里的 activeProfile / lastProfile（域级指针）搬进默认容器的
-   *      active / lastProfile。字段本身已经从策略白名单里删掉，写回一次就没了。
-   *   3. 老版本的锁数据整块删掉 —— 概念取消了，留着只会被后来的代码误读。
-   *   4. 各容器里指向"别人的快照"的指针清掉 —— 那些指针是共享时代的产物，
-   *      归属确定之后就不成立了（详见下面那段注释）。
+   * Four steps, all once at startup:
+   *   1. Snapshots without an owner go to the default container. Old versions
+   *      had no owner, and these snapshots were mostly created in the default
+   *      container. Without migration they would never be listed.
+   *   2. activeProfile / lastProfile in the policy (domain-level pointers)
+   *      move into the default container's active / lastProfile. The fields
+   *      are removed from the policy whitelist, so one write removes them.
+   *   3. Old lock data is deleted. The concept is gone, and keeping it would
+   *      be misread by later code.
+   *   4. Pointers in each container that refer to another container's
+   *      snapshot are cleared. Those pointers come from the sharing era and
+   *      stop being valid once ownership is defined (see the comment below).
    */
   async function migrateOwnership() {
     try {
@@ -4022,9 +4278,10 @@ export function createApp(chrome) {
         }
       }
       if (raw.activeProfile !== undefined || raw.lastProfile !== undefined) {
-        // 直接写规范化后的结果，不走 setPolicy：那条路会先读缓存，
-        // 而缓存里可能还是迁移前读到的旧对象（onInstalled 时缓存是热的），
-        // 照着它写回等于把刚搬走的字段又写回来、还丢掉新值。
+        // Write the normalized result directly instead of calling setPolicy:
+        // that path reads the cache first, and the cache may still hold the
+        // pre-migration object (the cache is warm during onInstalled). Writing
+        // from it would restore the fields just moved and lose the new values.
         const next = normalizePolicy({ ...raw, domain: d });
         await store.set(KEYS.policy(d), next);
         policyCache.set(d, next);
@@ -4037,11 +4294,14 @@ export function createApp(chrome) {
       /* 没有就是没有 */
     }
 
-    // 4. 老版本的自定义容器把"当时共用的那条快照"记在自己的 active 里。快照现在
-    //    有了归属（多半归到了默认容器），这些指针就变成了"指向别人的快照" ——
-    //    留着的话，用户在自定义容器里点「保存快照」会撞上「这条快照不属于当前容器」。
-    //    判据只有一条：还在、且真的属于这个容器，才算数；否则清掉，让这个容器
-    //    从"没有快照"开始 —— 它自己的登录态还在虚拟 jar 里，重存一次就好。
+    // 4. Custom containers in older versions recorded the then-shared
+    //    snapshot in their active field. Now that snapshots have an owner
+    //    (mostly the default container), those pointers refer to another
+    //    container's snapshot. Kept, saving a snapshot in the custom
+    //    container would fail with "this snapshot does not belong to the
+    //    current container". The only test is "exists and belongs to this
+    //    container"; otherwise clear it so the container starts with no
+    //    snapshot. Its session is still in the virtual jar; save it again.
     try {
       const pruned = await sessions.prunePointers(async (s, domain, id) => {
         const mine = await vault.list(domain, { owner: s.id });
@@ -4054,10 +4314,10 @@ export function createApp(chrome) {
   }
 
   async function bootstrap({ resetSessionWindows = false } = {}) {
-    // **第一件事**：把界面语言读进来。
-    // 后面 `sessions.ensure()` 会给默认容器起名（容器0 / Container 0）、
-    // `rebuildMenus()` 要画右键菜单 —— 都按界面语言取词。放晚了，
-    // 用户会看到"界面是日语，默认容器却叫 Container 0"。
+    // First: read the UI language. Later `sessions.ensure()` names the default
+    // container (容器0 / Container 0) and `rebuildMenus()` builds the context
+    // menu, both using UI language strings. If read late, the UI is Japanese
+    // while the default container is still called Container 0.
     await ensureLang();
     try {
       await chrome.storage.session.setAccessLevel?.({
@@ -4089,8 +4349,9 @@ export function createApp(chrome) {
     } catch {
       /* DNR 不可用（旧 Chrome / 测试环境） */
     }
-    // service worker 重启后 Chrome 里的代理设置可能还是上一个容器的：
-    // 按当前活动标签页对齐一次，别让"浏览器一重启出口就漂了"。
+    // After a service worker restart Chrome may still hold the previous
+    // container's proxy. Align it with the active tab so the egress does not
+    // drift on every browser restart.
     await syncProxyForActiveTab();
     // 语言在函数开头就读过了（菜单标题要按界面语言画）
     await rebuildMenus();
@@ -4106,8 +4367,9 @@ export function createApp(chrome) {
   }
 
   async function handleMessage(msg, sender = null) {
-    // 语言没读到就抛错的话，用户看到的是英文（词典第 0 段）—— 不致命但会串语种。
-    // 幂等且只读一次存储，之后的切换靠 storage.onChanged 跟着走。
+    // If reading the language throws, the UI falls back to English (segment 0
+    // of the dictionary). Not fatal, but mixed languages. This is idempotent
+    // and reads storage once; later changes arrive through storage.onChanged.
     await ensureLang();
     const type = msg && msg.type;
     switch (type) {
@@ -4125,8 +4387,9 @@ export function createApp(chrome) {
         const session = await sessionForTabId(tabId);
         const url = msg.url || (sender.tab && sender.tab.url) || 'about:blank';
         const origin = originOf(url);
-        // 普通标签页也要领一次待办：之前关掉的自定义容器可能在这个 origin
-        // 留下命名空间存储，页面已经没了，只能等下一次加载时清。
+        // Normal tabs also claim pending cleanups: a closed custom container
+        // may have left namespaced storage on this origin, and with the page
+        // gone it can only be cleared on the next load.
         const cleanup = origin ? await takePendingStorageCleanup(origin) : [];
         // UA 跟隔离无关：默认容器也可能配了假 UA，页面 JS 照样要看到它。
         const ua = uaStringFor(session && session.ua);
@@ -4211,10 +4474,11 @@ export function createApp(chrome) {
       }
 
       /**
-       * 容器的颜色（`blue` / `red` / …，取值见 `shared/colors.js`）。
+       * Container color (`blue` / `red` / …, values in `shared/colors.js`).
        *
-       * 颜色不是一个装饰字段：徽标底色和标签组颜色都从它推出来，
-       * 所以换色要立刻把两处都刷掉，否则界面上会出现"卡片变绿了、徽标还是蓝的"。
+       * Color is not decoration: the badge background and the tab group color
+       * both derive from it, so a color change must refresh both at once.
+       * Otherwise the card turns green while the badge stays blue.
        */
       case 'SET_SESSION_COLOR': {
         if (!msg.id) throw new Error(t('err.missingId'));
@@ -4235,22 +4499,27 @@ export function createApp(chrome) {
       }
 
       /**
-       * 容器的浏览器 UA（下拉框选的预设 id，'' = 不修改）。
+       * Browser UA of the container (preset id from the dropdown, '' = no
+       * change).
        *
-       * 三处一起改，缺一处就自相矛盾：请求头 `user-agent` 和 Client Hints
-       * （`sec-ch-ua*`）走 DNR；页面里的 `navigator.*` 走 MAIN-world 的
-       * ua-shim。三处的值都从同一个预设推出来（`shared/ua.js`），
-       * 所以不会出现"头里说 Windows、JS 里说 macOS"。
-       * 改完立刻重算规则，但已经加载的页面不会变 —— 要刷新才完全生效。
+       * Three places change together, or they contradict each other: request
+       * headers `user-agent` and Client Hints (`sec-ch-ua*`) via DNR, and
+       * `navigator.*` in the page via the MAIN-world ua-shim. All three derive
+       * from one preset (`shared/ua.js`), so the headers and JS never disagree.
+       * Rules are rebuilt immediately, but loaded pages change only on reload.
        */
       case 'SET_SESSION_UA': {
-        // PRO：改 UA 是"伪造这台浏览器长什么样"，属于付费能力。
-        // 只拦**改**，不拦**用** —— 降级之后把已经在跑的假 UA 撤掉，等于
-        // 在用户不知情的时候换了他的指纹，比继续用更危险（可能直接掉登录 / 触发风控）。
+        // PRO: changing UA is "faking what this browser looks like", a paid
+        // feature. Only changing is gated, not using: after a downgrade,
+        // removing a fake UA already in effect would change the user's
+        // fingerprint without consent, which is worse than keeping it (it can
+        // log the user out or trigger risk controls).
         //
-        // 判据是「新值是不是一个真预设」，不是「这条消息存不存在 ua 字段」：
-        // 下拉框的「不修改」发的是空串，那是一次**撤销**，降级用户必须还能点。
-        // 写成无条件 requirePro() 的话，他会卡在一个自己关不掉的状态里。
+        // The test is "is the new value a real preset", not "does this message
+        // have a ua field": "no change" in the dropdown sends an empty string,
+        // which is a revoke and must still work after a downgrade. An
+        // unconditional requirePro() would trap the user in a state they
+        // cannot leave.
         const ua = normalizeUaId(msg.ua);
         if (ua) await requirePro();
         const session = await sessionFromMessage(msg, sender);
@@ -4261,11 +4530,13 @@ export function createApp(chrome) {
       }
 
       /**
-       * 把当前页在另一个容器里打开（界面上的「带入」）。
+       * Open the current page in another container ("Bring" in the UI).
        *
-       * `carryState` 是「带状态」那一档：把**当前容器**在这个域上的登录态（cookie +
-       * 页面存储）搬进目标容器，再把这一页开出来。搬的是此刻的状态，不是某条快照 ——
-       * 所以源容器可以一条快照都没有，目标容器也不会因此"使用中"哪一条。
+       * `carryState` is "with state": move the session of the current
+       * container on this domain (cookies and page storage) into the target
+       * container, then open the page. It moves the current state, not a
+       * snapshot, so the source container may have no snapshot, and the target
+       * container does not show a snapshot as in use.
        */
       case 'OPEN_IN_SESSION': {
         const session = (await sessions.get(msg.id)) || (await defaultSession());
@@ -4274,8 +4545,9 @@ export function createApp(chrome) {
         const active = msg.active !== false;
 
         if (msg.carryState) {
-          // PRO：「带上当前状态」是跨容器搬登录态，付费能力。
-          // 菜单里照常展示（用户得先看见才知道有这回事），点了才拦。
+          // PRO: "with state" moves a session across containers, a paid
+          // feature. It is still shown in the menu so the user knows it
+          // exists; the gate applies on click.
           await requirePro();
           const domain = registrableDomain(hostOf(url));
           if (!domain) throw new Error(t('err.notWebPage'));
@@ -4297,10 +4569,11 @@ export function createApp(chrome) {
       }
 
       /**
-       * 这个容器名下的「账号网址」清单（卡片上「站点」那个入口）。
+       * The list of account URLs for this container ("Sites" on a card).
        *
-       * 单列一次请求而不是塞进 STATUS：STATUS 是按"当前这个站"算的，
-       * 而这个列表要跨所有站点，只有真的点开菜单时才需要。
+       * A separate request instead of part of STATUS: STATUS is computed for
+       * the current site, while this list spans all sites and is needed only
+       * when the menu is opened.
        */
       case 'SESSION_SITES': {
         const session = (await sessions.get(msg.id)) || (await defaultSession());
@@ -4309,10 +4582,12 @@ export function createApp(chrome) {
       }
 
       /**
-       * 在容器里打开某个站的某一页，必要时先把此前选过的快照灌进去。
+       * Open a page of a site in a container, applying the previously chosen
+       * snapshot first if needed.
        *
-       * 和 `OPEN_IN_SESSION`（带入）的分工：那个搬的是**当前页**的状态，
-       * 这个搬的是**这个容器自己**存过的快照 —— 一个跨容器，一个不跨。
+       * Difference from `OPEN_IN_SESSION` (bring): that moves the state of
+       * the current page, this moves a snapshot saved by this container
+       * itself. One crosses containers, the other does not.
        */
       case 'OPEN_SITE_IN_SESSION': {
         // PRO：「选择快照站点」这一层菜单照常展开，真正开的时候才拦。
@@ -4330,10 +4605,12 @@ export function createApp(chrome) {
       /* ---- 代理 ---- */
 
       /**
-       * 代理库 + 此刻真正生效的那一条。
+       * Proxy library and the entry actually in effect right now.
        *
-       * `state.appliedProxyId` 是"已经写进 Chrome 的"，和"这个容器配了哪条"是两件事：
-       * 多个容器配了不同代理时，只有活动标签页那条是真的。界面必须按前者标「生效中」。
+       * `state.appliedProxyId` is what has been written to Chrome, which is
+       * different from "which entry this container has". When several
+       * containers use different proxies, only the active tab's one is real.
+       * The UI marks "active" based on the former.
        */
       case 'PROXIES':
         return proxyPayload();
@@ -4347,12 +4624,14 @@ export function createApp(chrome) {
       }
 
       /**
-       * 一次存一批（从 Clash 配置里勾了好几个节点）。
+       * Save a batch (several nodes checked in a Clash config).
        *
-       * 为什么不让界面循环发 `SAVE_PROXY`：每条都会走一次 `proxyPayload()`
-       * （重新问 Chrome 谁在管代理、重新算每个容器用着哪条），导入 10 个节点就是
-       * 10 次全量刷新。这里存完统一回一次，顺便把"哪几条没成"如实报回去 ——
-       * 部分失败比全失败更难发现，不报的话用户以为都进来了。
+       * Why not let the UI loop SAVE_PROXY: each call runs `proxyPayload()`
+       * (asking Chrome who controls the proxy, recomputing every container's
+       * egress), so importing 10 nodes would do 10 full refreshes. Here the
+       * payload is returned once after saving, and failed entries are
+       * reported. A partial failure is harder to notice than a total one, and
+       * without reporting the user thinks everything was imported.
        */
       case 'SAVE_PROXIES': {
         const list = Array.isArray(msg.proxies) ? msg.proxies : [];
@@ -4362,10 +4641,11 @@ export function createApp(chrome) {
         for (const item of list) {
           try {
             /*
-             * 免费档只让存 1 条：**存到上限为止**，剩下的记进 failed。
-             * 整批拒掉更省事，但用户看到的是"导入 Clash 配置，一条都没进来" ——
-             * 而他明明有资格留 1 条。失败原因写进 failed，界面本来就会把
-             * 第一条原因念出来。
+             * Free tier allows 1 entry: store up to the limit and record the
+             * rest in failed. Rejecting the whole batch is simpler, but the
+             * user sees "imported Clash config, nothing came in" while they
+             * were entitled to 1 entry. The failure reason goes into failed,
+             * and the UI already shows the first reason.
              */
             const id = String((item && item.id) || '');
             if (!id || !(await proxy.get(id))) await assertCanAddProxy();
@@ -4396,10 +4676,12 @@ export function createApp(chrome) {
       }
 
       /**
-       * 给容器换出口。
+       * Change a container's egress.
        *
-       * 改完立刻按活动标签页重算：如果改的就是当前这个容器，代理当场生效；
-       * 改的是别的容器，key 不变、apply 走 unchanged 分支，什么都不会发生。
+       * Recompute from the active tab right after: if the container changed
+       * is the active one, the proxy takes effect now; if it is another
+       * container, the key is unchanged and apply takes the unchanged branch,
+       * so nothing happens.
        */
       case 'SET_SESSION_PROXY': {
         const session = await sessionFromMessage(msg, sender);
@@ -4417,22 +4699,28 @@ export function createApp(chrome) {
       case 'SET_SETTINGS': {
         const patch = msg.patch || {};
         /*
-         * 两个 PRO 开关：**打开**要 PRO，**关掉**永远允许。
+         * Two PRO switches: turning on requires PRO, turning off is always
+         * allowed.
          *
-         * 只拦"打开"是刻意的 —— 降级用户必须还能把自己身上亮着的开关关掉，
-         * 否则他就被锁在一个自己关不掉的状态里（塔防那次就是这么被报的）。
+         * Gating only "on" is deliberate. A downgraded user must still be
+         * able to switch off what is already on, otherwise they are stuck in
+         * a state they cannot leave.
          */
         if (patch.nearTab === true || patch.tempNewWindow === true) await requirePro();
         const before = await getSettings();
         const next = await setSettings(patch);
-        // 分组开关是"立即生效"的：关掉就当场拆组，打开就把自定义容器的标签页重新归组。
-        // 只在真的变化时做 —— 改「自定义容器用新窗口」不该顺带重排一次标签组。
+        // The grouping switch takes effect immediately: turning it off ungroups
+        // now, turning it on regroups custom container tabs. Only when the
+        // value really changed; changing "new window for custom containers"
+        // must not reorder tab groups.
         if (next.autoGroup !== before.autoGroup) {
           if (next.autoGroup) await applyGroupingAll();
           else await ungroupAll();
         }
-        // 关掉「离开容器时断网」要当场把规则撤掉，否则用户以为松开了、其实还在断。
-        // 下沉那一档开关同理：打开就要立刻多断一批，关掉就要立刻放开。
+        // Turning off "block network on container switch" must remove the
+        // rules now, otherwise the user thinks it is off while blocking
+        // continues. Same for the lower tier switch: on blocks more now, off
+        // unblocks now.
         if (
           next.proxyFreeze !== before.proxyFreeze ||
           next.freezeInactive !== before.freezeInactive
@@ -4557,9 +4845,12 @@ export function createApp(chrome) {
         const domain = requireDomain(msg);
         const patch = msg.patch || {};
         /**
-         * 「自动快照」只对自定义容器生效（默认容器是主容器，登录态不该被自动换掉）。
-         * 所以默认容器里连打开都不允许 —— 界面上的开关是禁用的，这里再拦一道，
-         * 否则"不可用"只是画上去的。关掉永远允许：那是安全方向。
+         * "Auto snapshot" applies to custom containers only (the default
+         * container is the main container, and its session must not be
+         * replaced automatically). So it cannot be turned on for the default
+         * container; the switch is disabled in the UI and checked here too,
+         * otherwise "not available" is only paint. Turning it off is always
+         * allowed, which is the safe direction.
          */
         if (patch.autoSnapshot === true) {
           const session = await sessionFromMessage(msg, sender);
@@ -4569,8 +4860,9 @@ export function createApp(chrome) {
       }
 
       /**
-       * 「锁住」已经取消：快照从属于容器，别的容器根本看不到它，
-       * 也就不需要一个"这条归我"的显式声明来挡住别人。
+       * "Lock" is removed: snapshots belong to containers, other containers
+       * cannot see them at all, so no explicit "this one is mine" declaration
+       * is needed.
        */
       case 'REMOVE_POLICY': {
         const domain = requireDomain(msg);
@@ -4629,13 +4921,16 @@ export function createApp(chrome) {
         return vault.state();
 
       /*
-       * 加密备份。
+       * Encrypted backup.
        *
-       * 加密放在**后台**做，不放设置页：一份完整备份里有几百条 cookie，
-       * 在页面里加密意味着把全部明文先过一遍 DOM 所在的进程；而 SW 本来就已经
-       * 拿着这些数据（它天天在灌快照）。页面只负责"给个口令、存个文件"。
+       * Encryption runs in the background, not in the options page: a full
+       * backup has hundreds of cookies, and encrypting in the page would move
+       * all plaintext through the DOM process. The service worker already
+       * holds this data (it applies snapshots all the time). The page only
+       * collects a passphrase and saves a file.
        *
-       * 口令不落盘、不进日志、不回显 —— 传进来用完就没了。
+       * The passphrase is not persisted, not logged and not echoed back; it is
+       * used and discarded.
        */
       case 'BACKUP_EXPORT': {
         const bundle = await backupBundle();
@@ -4649,13 +4944,16 @@ export function createApp(chrome) {
       }
 
       /**
-       * 整份备份的导入，分两步。
+       * Import a full backup in two steps.
        *
-       * `plan: true` 只解密 + 判重，**一个字都不写**：用户还没决定"覆盖还是跳过"
-       * 的时候，库里一条都不该被改。整份备份里可能有几十条同名快照，逐条问是
-       * 不现实的，所以界面拿这份清单问一次，再把决定带回来。
+       * `plan: true` only decrypts and checks duplicates, writing nothing:
+       * until the user decides overwrite or skip, nothing in the store should
+       * change. A full backup can have dozens of duplicate labels, so asking
+       * one by one is not practical; the UI asks once with this list and
+       * sends the decision back.
        *
-       * `conflict` 三档：`skip` / `overwrite` / 缺省（= 老行为，一律追加）。
+       * `conflict` has three values: `skip` / `overwrite` / default (old
+       * behavior, append all).
        */
       case 'BACKUP_IMPORT': {
         const { bundle, data } = await readBackupFile(msg.file, msg.password);
@@ -4675,10 +4973,11 @@ export function createApp(chrome) {
       }
 
       /**
-       * 导出单个账号（一条快照）。
+       * Export one account (one snapshot).
        *
-       * 口令必填 —— 文件里是这个号的完整登录态。格式与整份备份相同，
-       * 所以导出的文件既能被「导入快照」吃下，也能被「导入数据」吃下。
+       * Passphrase required: the file holds the complete session of the
+       * account. Same format as a full backup, so the file imports through
+       * both "Import snapshot" and "Import data".
        */
       case 'SNAPSHOT_EXPORT': {
         const domain = requireDomain(msg);
@@ -4690,17 +4989,20 @@ export function createApp(chrome) {
       }
 
       /**
-       * 导入快照文件（一个账号一条，也吃整份备份）。
+       * Import a snapshot file (one account, or a full backup).
        *
-       * 同样分两步：`plan` 只判重；`apply` 才写。
-       * `sessionId` 是"在哪颗胶囊上右键"的那个容器 —— 文件里的容器在本机
-       * 认不出来时落到它上面，比无声无息塞进默认容器更接近用户的本意。
+       * Also two steps: `plan` only checks duplicates, `apply` writes.
+       * `sessionId` is the container whose menu was right-clicked; when the
+       * container in the file cannot be resolved here, snapshots land there,
+       * which is closer to the user's intent than silently using the default
+       * container.
        */
       case 'SNAPSHOT_IMPORT': {
         const { data } = await readBackupFile(msg.file, msg.password);
         if (!data.snapshots.length) {
-          // 和 readBackupFile 抛的是同一件事，code 也得一样：界面靠它区分
-          // "不是本扩展的文件"和"口令错"
+          // Same error as readBackupFile throws, with the same code: the UI
+          // uses it to tell "not a file from this extension" from "wrong
+          // passphrase".
           const err = new Error(t('bk.foreign'));
           err.code = 'foreign';
           throw err;
@@ -4755,15 +5057,17 @@ export function createApp(chrome) {
 
       case 'OPEN_OPTIONS': {
         /*
-         * 带 `section` 时直接落到设置页的某一栏（`#license`）。
+         * With `section`, open the options page at a given section
+         * (`#license`).
          *
-         * 为什么不靠 `openOptionsPage()`：它不接受 hash，打开后停在页首 ——
-         * 而用户是从「这是 PRO 功能。」点过来的，他要的就是授权那一栏。
-         * 这里用 tabs.create 打开带 hash 的地址，设置页自己在 main() 里
-         * 读 location.hash 滚过去。
+         * Why not `openOptionsPage()`: it takes no hash and opens at the top,
+         * while the user came from "this is a PRO feature" and wants the
+         * license section. tabs.create opens the URL with the hash, and the
+         * options page reads location.hash in main() and scrolls there.
          *
-         * 白名单式的清洗（只留小写字母和连字符）不是安全考虑，是防止
-         * 消息里塞进来一个 `#../../` 之类的值把 URL 拼坏。
+         * The whitelist cleanup (lowercase letters and hyphens only) is not a
+         * security measure; it prevents a value like `#../../` from breaking
+         * the URL.
          */
         const section = String(msg.section || '').replace(/[^a-z-]/g, '');
         if (section && chrome.tabs && chrome.tabs.create) {
@@ -4797,23 +5101,26 @@ export function createApp(chrome) {
   function start() {
     bootstrap().catch(() => {});
     /*
-     * 授权：排一次心跳 + 「到期才补一次」回源。
+     * License: schedule a heartbeat and a refresh only when expired.
      *
-     * 放在 start() 而不是 bootstrap() 里，是因为 SW 每次被唤醒都会执行 start() ——
-     * 而 bootstrap 只该在装好 / 重启时做重活。回源本身有节流（见 license.js），
-     * 所以这里每次唤醒都调是安全的。
+     * In start() rather than bootstrap() because start() runs on every
+     * service worker wake, while bootstrap() does heavy work only on install
+     * or browser start. Refresh is throttled (see license.js), so calling it
+     * on every wake is safe.
      */
     license.start();
-    /* 一次 SW 生命周期一条 app_start —— 它顺便回答了「装了的人到底还在用吗」。
-       没配统计时是空操作，所以放在这里不用加条件。 */
+    /* One app_start per service worker lifetime. It answers "are people who
+       installed still using it". It is a no-op when analytics is not
+       configured, so no condition is needed here. */
     analytics.trackStart();
-    // service worker 每次被唤醒都是"新的一辈子"：先把每个窗口的活动标签页问一遍，
-    // 否则醒来后第一次 Cmd+T 会找不到锚点。
+    // Every service worker wake is a new life: query the active tab of every
+    // window first, otherwise the first Cmd+T after waking has no anchor.
     enqueue(() => seedActiveTabs());
 
-    // 换了界面语言，右键菜单的标题要跟着换 —— 否则设置里切成日语，
-    // 右键还是英文，看起来像"只翻译了一半"。菜单是 Chrome 那边存着的静态结构，
-    // 只能整批删掉重建。
+    // When the UI language changes, the context menu titles must follow.
+    // Otherwise switching settings to Japanese leaves the menu in English.
+    // Menus are static structures stored by Chrome, so they are removed and
+    // rebuilt in full.
     onLangChange(() => enqueue(() => rebuildMenus()));
     if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
       try {
@@ -4871,8 +5178,9 @@ export function createApp(chrome) {
       if (info && info.isWindowClosing) return;
       enqueue(async () => {
         await handleTabRemoved(tabId);
-        // 标签页没了，冻结集合就变了。不重算的话，Chrome 会把这条 tabId 的
-        // 断网规则留着 —— 这个 id 以后被别的标签页复用，就莫名其妙上不了网。
+        // The tab is gone, so the frozen set changed. Without recomputing,
+        // Chrome keeps the block rule for this tabId, and when the id is
+        // reused by another tab, that tab cannot reach the network.
         await syncNetworkFreeze();
       });
     });
@@ -4914,8 +5222,9 @@ export function createApp(chrome) {
 
     if (chrome.contextMenus && chrome.contextMenus.onClicked) {
       chrome.contextMenus.onClicked.addListener((info, tab) => {
-        // 侧边栏这一项必须在监听器里当场调：手势令牌不能跨 await，
-        // 进了 enqueue 的 Promise 链就再也打不开了（详见 openSidePanelFromGesture）。
+        // The side panel item must call in the listener: the gesture token
+        // does not survive await, and once inside the enqueue promise chain
+        // it never opens (see openSidePanelFromGesture).
         if (info && info.menuItemId === 'dc:side') {
           openSidePanelFromGesture(info, tab);
           return;
@@ -4950,12 +5259,14 @@ export function createApp(chrome) {
     }
 
     /*
-     * 认证代理：`fixed_servers` 里没有凭据字段，`Proxy-Authorization` 也不归 DNR
-     * 的 modifyHeaders 管 —— 唯一的入口是这里，在代理挑战时把账号密码交出去。
+     * Proxy authentication: `fixed_servers` has no credentials field, and
+     * `Proxy-Authorization` is not handled by DNR modifyHeaders. The only
+     * entry is here, handing out credentials on a proxy challenge.
      *
-     * 只处理 `details.isProxy` 的挑战。页面自己的 401 顺手接过去，会把网站的
-     * 登录框变成"什么都不弹、请求直接失败"，这是最难查的一类 bug。
-     * 凭据不落日志、不进快照，只在这一次回调里过一遍。
+     * Only `details.isProxy` challenges are handled. Answering a page's own
+     * 401 would turn site login prompts into "nothing appears, request
+     * fails", one of the hardest bugs to trace. Credentials are never logged
+     * and never stored in snapshots.
      */
     if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
       const listener = (details, callback) => {
@@ -4979,10 +5290,11 @@ export function createApp(chrome) {
     }
 
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-      /* 统计埋点放在这一层，不在 handleMessage 里面：
-         它是"所有入口的唯一收口"，而 handleMessage 有一堆提前 return 的
-         分支（PRO 拒绝、域名不合法…），埋在里面必然漏掉失败的那一半。
-         而"被 PRO 拦下"恰恰是转化漏斗里最该看见的那一步。 */
+      /* Analytics is recorded at this layer, not inside handleMessage: this
+         is the single entry point, while handleMessage has many early return
+         branches (PRO rejected, invalid domain, ...) and recording inside
+         would miss the failure half. And "blocked by PRO" is exactly the step
+         a conversion funnel must see. */
       const action = msg && msg.type;
       handleMessage(msg, sender).then(
         (data) => {
@@ -4994,11 +5306,13 @@ export function createApp(chrome) {
           const code = err && err.code ? String(err.code) : '';
           analytics.trackAction(action, { ok: false, code });
           /*
-           * code 只有几个约定值：VAULT_LOCKED / PRO / LICENSE / foreign / version / pass / passShort。
-           * 界面靠它决定「弹升级引导」还是「当普通错误 toast」。
+           * code has a few agreed values: VAULT_LOCKED / PRO / LICENSE /
+           * foreign / version / pass / passShort. The UI uses it to decide
+           * between an upgrade prompt and a plain error toast.
            *
-           * 以前这里只放行 VAULT_LOCKED 一个，别的 code 全被丢掉 —— 漏转发的表现是：
-           * 点了 PRO 功能，弹出来的是一句普通报错，用户根本不知道要升级。
+           * Previously only VAULT_LOCKED was forwarded and every other code
+           * was dropped, so clicking a PRO feature showed a plain error and
+           * the user did not know an upgrade was needed.
            */
           sendResponse({
             ok: false,

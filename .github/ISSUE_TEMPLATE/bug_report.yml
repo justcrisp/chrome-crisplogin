@@ -1,0 +1,55 @@
+name: Bug report
+description: Something does not work as described in the README.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please write in English. Do not paste real cookies, tokens, passwords or account emails.
+  - type: input
+    id: version
+    attributes:
+      label: CrispLogin version
+      description: Shown in the popup or in chrome://extensions.
+      placeholder: "2.1.1"
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: "Chrome 137 on macOS 15"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did, in order, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include error messages from the extension console if there are any.
+    validations:
+      required: true
+  - type: dropdown
+    id: container
+    attributes:
+      label: Container type
+      options:
+        - Default container
+        - Custom container
+        - Both
+        - Not sure
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed real domains, account names, cookies and tokens from this report.
+          required: true

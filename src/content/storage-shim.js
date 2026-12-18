@@ -1,23 +1,26 @@
 /**
- * MAIN-world 页面存储代理。
+ * MAIN-world page storage proxy.
  *
- * DNR 只能改网络头，改不了 localStorage / IndexedDB。自定义容器要做到"看起来
- * 像另一个浏览器"，必须在页面自己的 JS 之前把这些 API 换成带容器前缀的版本。
+ * DNR can only change network headers, not localStorage or IndexedDB. For a custom
+ * container to look like another browser, these APIs must be replaced with
+ * container-prefixed versions before the page's own JS runs.
  *
- * 容器 token 的来源有两条：
- *   1. window.name 里的 `__crisplogin__<token>`（扩展打开标签页时同步写入，
- *      document_start 就能读到，没有竞态）；
- *   2. ISOLATED world 的 session-bridge 异步发来的 config（兜底：页面自己
- *      window.open 打开的新标签页没有 token）。
+ * The container token comes from two places:
+ *   1. `__crisplogin__<token>` in window.name (written synchronously when the
+ *      extension opens a tab, readable at document_start with no race);
+ *   2. the ISOLATED-world session-bridge sending config asynchronously (fallback
+ *      for tabs the page opens itself via window.open, which have no token).
  *
- * 同一个标记还兼着送 UA：`__crisplogin__<token>[;ua=<ua>]`。UA 只在
- * document_start 之前到手才有意义（`<head>` 里的同步判断等不了异步消息），
- * 而这里已经是页面里最早能读 URL / window.name 的地方，所以由它解析、
- * 通过 `__crisploginApplyUa` 交给 ua-shim。token 可以为空 —— 默认容器
- * 没有 token，但同样要有假 UA。
+ * The same marker also carries the UA: `__crisplogin__<token>[;ua=<ua>]`. A UA only
+ * helps if it arrives before document_start (a synchronous check in <head> cannot
+ * wait for an async message). This is already the earliest place in the page that
+ * can read the URL and window.name, so it parses the marker and hands the UA to
+ * ua-shim via `__crisploginApplyUa`. The token may be empty: the default container
+ * has no token but still needs a fake UA.
  *
- * 普通页面也会装一层只读保护：内部的 `__crisplogin_` 键 / 数据库 / 缓存
- * 和 storage 事件都藏起来，避免默认容器直接枚举到自定义容器的数据。
+ * Ordinary pages also get a read-only guard: internal `__crisplogin_` keys,
+ * databases and caches, and their storage events, are hidden so the default
+ * container cannot enumerate a custom container's data directly.
  */
 (() => {
   if (window.__crisploginShimInstalled) return;

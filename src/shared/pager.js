@@ -1,4 +1,4 @@
-/** 列表筛选与分页：popup / sidepanel 共用，避免两边各写一套边界逻辑。 */
+/** List filtering and paging, shared by popup and side panel so both do not duplicate edge-case logic. */
 
 export function filterList(list, query, textOf = (item) => String(item)) {
   const q = String(query || '').trim().toLowerCase();

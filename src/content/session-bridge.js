@@ -1,6 +1,7 @@
 /**
- * ISOLATED world 桥接：页面 MAIN-world shim 不能直接调 chrome.runtime，
- * 这里负责把容器配置、cookie 写入、后台的 shadow 更新转过去。
+ * ISOLATED-world bridge. The page's MAIN-world shim cannot call chrome.runtime
+ * directly, so this forwards container config, cookie writes and the background's
+ * shadow updates.
  */
 (() => {
   if (window.__crisploginBridgeInstalled) return;

@@ -1,15 +1,18 @@
 /**
- * 站点数据清除（localStorage / IndexedDB / CacheStorage / ServiceWorker / FileSystem）。
+ * Site data clearing (localStorage / IndexedDB / CacheStorage / ServiceWorker /
+ * FileSystem).
  *
- * 关键点：这些数据都是"按 origin"存的，而且 origin **含端口**，
- * 所以必须把 http 与 https、每一个已知子域、以及真实导航中出现过的精确 origin
- * 都列进去，否则会出现"主域清了、app 子域还留着"或"非默认端口的站点没清掉"。
- * origin 名单由 app.js#scopeFor 汇总（导航记录 + cookie 的 domain 字段）。
+ * Key point: this data is stored per origin, and an origin includes the port. So the
+ * list must include http and https, every known subdomain, and the exact origins
+ * seen in real navigation. Otherwise you get "the main domain is cleared but the app
+ * subdomain is left behind" or "a site on a non-default port was not cleared".
+ * app.js#scopeFor assembles the origin list (navigation records plus the cookie
+ * domain field).
  */
 /**
- * 在页面上下文里清站点数据。必须自包含。
- * 某些浏览器版本里 browsingData 无法精确定位到具体标签页，所以保留这条
- * 页面内清理路径，作为按 origin 清理的补充。
+ * Clears site data in the page context. Must be self-contained. In some browser
+ * versions browsingData cannot target a specific tab precisely, so this in-page path
+ * is kept as a complement to origin-based clearing.
  */
 async function clearPageData() {
   try {

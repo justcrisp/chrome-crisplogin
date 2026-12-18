@@ -1,26 +1,33 @@
 /**
- * 加密备份文件（.json）—— 格式定义 + 加解密。
+ * Encrypted backup files (.json): format definition plus encryption and decryption.
  *
- * 为什么要单独一份，不复用快照库的 `crypto.js`：
- *   快照库的口令是**长期**的（存在库里、能改、能关），备份文件的口令是**一次性的**
- *   （导出时现设、导入时现填，不落盘）。两者的 KDF 参数一旦被绑在一起，
- *   以后想调其中一个的迭代次数，就会把另一边的旧文件全变成"解不开"。
- *   所以信封自己带着 `kdf` 参数 —— 读文件时按**文件里写的**参数派生，
- *   以后换参数只影响新文件，旧文件照样能开。
+ * Why a separate implementation instead of reusing the vault's `crypto.js`:
+ *   The vault's passphrase is long-lived (stored, changeable, can be turned off),
+ *   while a backup file's passphrase is one-time (set on export, entered on import,
+ *   never stored). If the KDF parameters of both were tied together, tuning the
+ *   iteration count for one later would make every old file from the other
+ *   undecryptable. So the envelope carries its own `kdf` parameters: reading a file
+ *   derives from the parameters written in that file, and changing parameters later
+ *   affects only new files while old files still open.
  *
- * ── 扩展指纹（fp）────
- * 三道，全部围绕同一个常量 `BACKUP_FP`：
- *   1. 顶层 `fp` 字段：不是这个值 → 立刻报"这不是 CrispLogin 的备份"，
- *      连口令都不试（也就不会把用户的密码喂给一个来路不明的文件）；
- *   2. 派生密钥时的盐 = `utf8(fp) || salt`：拿口令单独去派生（openssl、别的工具、
- *      别的扩展）得到的是**另一把钥匙**；
- *   3. AES-GCM 的 additionalData = `utf8(fp)`：密文与这个格式绑死，
- *      换一个 AAD 解出来是认证失败，而不是一段看起来像 JSON 的乱码。
+ * -- Extension fingerprint (fp) --
+ * Three checks, all built on the same constant `BACKUP_FP`:
+ *   1. Top-level `fp` field: if it does not match, fail immediately with "this is
+ *      not a CrispLogin backup", without even trying the passphrase (so the user's
+ *      password is never fed to a file of unknown origin);
+ *   2. Salt for key derivation = `utf8(fp) || salt`: deriving from the passphrase
+ *      alone (openssl, other tools, other extensions) produces a different key;
+ *   3. AES-GCM additionalData = `utf8(fp)`: the ciphertext is bound to this format,
+ *      so a different AAD fails authentication rather than producing garbage that
+ *      looks like JSON.
  *
- * ⚠ 指纹**不是保密手段**。源码是公开的，谁都能照着复现这三道。它保证的是
- *   「这份文件只被本扩展的格式接受」：别的工具解不开、用户不会把明文误传出去、
- *   手滑选错文件时能立刻说清是哪一步不对。真正的保密强度全部来自口令本身 ——
- *   所以这里用 PBKDF2-SHA256 310k 次（与 OWASP 2023 对 PBKDF2-SHA256 的建议一致）。
+ * ⚠ The fingerprint is not a secrecy measure. The source is public and anyone can
+ *   reproduce all three checks. What it guarantees is that the file is accepted only
+ *   by this extension's format: other tools cannot open it, the user cannot leak
+ *   plaintext by mistake, and a mis-clicked file fails at a clear step. The real
+ *   secrecy strength comes entirely from the passphrase, which is why this uses
+ *   PBKDF2-SHA256 with 310k iterations (matching the OWASP 2023 recommendation for
+ *   PBKDF2-SHA256).
  */
 const enc = new TextEncoder();
 const dec = new TextDecoder();

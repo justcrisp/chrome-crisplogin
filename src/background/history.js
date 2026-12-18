@@ -1,9 +1,10 @@
 /**
- * 浏览历史层。
+ * Browsing history layer.
  *
- * 为什么不用 browsingData.history？
- *   官方文档写明 origins 过滤**不支持** history —— 传了也会把全浏览器历史清空。
- *   所以按域清历史只能走 history.search + history.deleteUrl。
+ * Why not browsingData.history?
+ *   The official docs state that the origins filter does not support history.
+ *   Passing it clears the entire browser history. Clearing history per domain
+ *   therefore has to go through history.search plus history.deleteUrl.
  */
 import { hostMatches, hostOf } from './policy.js';
 

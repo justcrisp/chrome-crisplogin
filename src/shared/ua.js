@@ -1,25 +1,32 @@
 /**
- * 浏览器 UA 预设（popup / sidepanel / 后台 / 页面 shim 共用）。
+ * Browser UA presets (shared by popup / side panel / background / page shims).
  *
- * 一套身份要改三处，缺一处就自相矛盾 —— 而自相矛盾比"没改"更容易被识破：
- *   1. 请求头 `user-agent`（DNR modifyHeaders，见 isolation.js）；
- *   2. 请求头 `sec-ch-ua*`（Client Hints，同样是 DNR，值由这里算）；
- *   3. 页面里的 `navigator.*`（MAIN-world 的 ua-shim，值也由这里算）。
+ * One identity has to change in three places; missing one makes it contradict itself,
+ * and a contradiction is easier to detect than no change at all:
+ *   1. the `user-agent` request header (DNR modifyHeaders, see isolation.js);
+ *   2. the `sec-ch-ua*` request headers (Client Hints, also DNR; values are computed
+ *      here);
+ *   3. `navigator.*` in the page (the MAIN-world ua-shim; values are computed here
+ *      too).
  *
- * 所以预设只写一串 UA，其余全从这串里**推**出来（`uaProfile`）：
- * 平台、是否移动端、Chromium 大版本。推而不是手填，是因为手填的那份迟早
- * 和 UA 串对不上 —— 那时用户看到的是一半 Windows 一半 macOS 的指纹。
+ * So a preset is just one UA string; everything else is **derived** from it
+ * (`uaProfile`): platform, mobile or not, Chromium major version. Deriving instead
+ * of hand-filling matters because a hand-filled copy eventually disagrees with the UA
+ * string, and the user ends up with a fingerprint that is half Windows and half
+ * macOS.
  *
- * 存的是预设 id（`session.ua`），不是整串 UA：字符串太长、会漂移，
- * 而且下拉框里选的就是这个 id，落盘后不必再反查。
+ * What is stored is the preset id (`session.ua`), not the full UA string: strings are
+ * long and drift, and the dropdown selects this id, so there is no need to look it up
+ * again after storing.
  */
 
 /**
- * 预设在下拉框里显示的文字。
+ * The text presets show in the dropdown.
  *
- * `t` 由调用方传进来，而不是在这里 import 词典 —— 这个模块也被后台的 DNR
- * 规则构建用，后台不该为了一个下拉框去读 `chrome.storage`。
- * 品牌 + 系统名（Chrome · macOS）不翻译，只有标了 labelKey 的两条跟着界面语言走。
+ * `t` is passed in by the caller instead of importing the dictionary here. The
+ * background's DNR rule builder also uses this module, and the background should not
+ * read `chrome.storage` for a dropdown. Brand plus OS name (Chrome · macOS) is not
+ * translated; only the two entries with a labelKey follow the UI language.
  */
 export const uaLabel = (preset, t) => (preset.labelKey ? t(preset.labelKey) : preset.label);
 

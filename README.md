@@ -135,11 +135,15 @@ node tools/local-proxies.mjs --auth u:p   # same, requiring auth (HTTP/HTTPS 407
 
 To load a public build in Chrome, run `CRISP_PUBLIC=1 node tools/build.mjs --public --target=chrome`, then load `dist/public/chrome/staging` as an unpacked extension.
 
-The full engineering notes in Chinese cover every design decision, the smoke scenarios A to I, the UI details and the changelog rules. See [README.zh-CN.md](README.zh-CN.md).
+The full engineering notes in Chinese cover every design decision, the smoke scenarios A to I, the UI details and the changelog rules. See [docs/notes-zh.md](docs/notes-zh.md). For the module map and an index of design decisions, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Privacy
 
 All data stays on the local machine in `chrome.storage.local` and `chrome.storage.session`. The extension makes no network requests unrelated to its features and does not probe the egress IP. It ships no remote code and reports no logs. Two kinds of external requests exist. Activating or refreshing a license contacts the license service configured in the config. Anonymous usage analytics over GA4 are sent only when enabled in the config, use a whitelisted set of events, can be turned off in settings and are off in the public example config. The domains a tab touched and the virtual cookie jars live in session storage and are cleared when the browser closes.
+
+## Contributing
+
+Issues are welcome. Pull requests are not accepted at the moment, so please open an issue first. The repository language policy and commit rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

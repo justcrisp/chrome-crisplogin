@@ -1,23 +1,27 @@
 /**
- * src/shared/license.js —— 授权链路的 ESM 门面
+ * src/shared/license.js: ESM facade for the licensing chain
  *
- * 真正干活的是 `lib/online-license.js`（经典脚本 IIFE，与 crispip 逐行同构，
- * 由 test/license-parity.test.mjs 钉住）。这个文件只做三件事：
- *   1. 把它 import 进来（副作用：挂上 self.CgOnlineLicense）；
- *   2. 把打包期注入的配置暴露成一个常量对象；
- *   3. 给页面 / SW 一个**有名字**的导入点，别到处摸全局。
+ * The real work is in `lib/online-license.js` (classic script IIFE, line-for-line
+ * isomorphic with crispip, pinned by test/license-parity.test.mjs). This file does
+ * three things only:
+ *   1. imports it (side effect: sets self.CgOnlineLicense);
+ *   2. exposes the build-time injected config as a constant object;
+ *   3. gives pages and the service worker a **named** import point instead of
+ *      reaching for globals everywhere.
  *
- * 为什么配置要写成字符串占位符：
- *   tools/build.mjs 在**混淆之前**按字面量替换这些占位串（连引号一起换）。
- *   所以直接跑源码（测试 / 调试）时它就是一个普通字符串，不会抛
- *   ReferenceError 把整个模块带崩 —— 代价是那时候 apiBase 是占位串，
- *   联网请求会失败。要在源码状态下联调，跑一次 `npm run pack:staging`。
+ * Why config values are string placeholders:
+ *   tools/build.mjs replaces these placeholder strings (quotes included) before
+ *   obfuscation. Running the source directly (tests, debugging) it is just an
+ *   ordinary string, so it does not throw ReferenceError and crash the module. The
+ *   cost is that apiBase is then a placeholder string and network requests fail. To
+ *   debug in source mode, run `npm run pack:staging` once.
  *
- * 为什么两个数字用 `typeof` 守卫：
- *   注入后那行是 `(typeof 360 !== 'undefined') ? 360 : 360`，取到 360；
- *   没注入时 `__CG_LICENSE_REFRESH_MIN__` 这个标识符**根本不存在**，
- *   裸引用会抛 ReferenceError —— 整个模块连带 popup 一起打不开。
- *   `typeof` 是唯一不会在未声明标识符上抛错的形式。
+ * Why two numbers are guarded with `typeof`:
+ *   After injection the line is `(typeof 360 !== 'undefined') ? 360 : 360`, which
+ *   yields 360. Without injection the identifier `__CG_LICENSE_REFRESH_MIN__` does
+ *   not exist, and a bare reference throws ReferenceError, taking down the module and
+ *   the popup with it. `typeof` is the only form that does not throw on an undeclared
+ *   identifier.
  */
 
 import '../../lib/online-license.js';

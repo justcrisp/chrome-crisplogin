@@ -1,24 +1,28 @@
 /* ============================================================
-   CrispLogin · 界面语言词典
+   CrispLogin · UI language dictionary
    ============================================================
 
-   格式：一行一个 key，51 段译文用 | 分隔，顺序**必须**与 I18N_LANGS 一致。
-   为什么不用「一门语言一个对象」：那样漏一门是看不出来的（少个 key 就是空白），
-   而一行到底就摆在那儿 —— 少一段、多一段一眼可见。
-   test/i18n.test.mjs 逐行核对「正好 51 段、没有空段、没有未知 key、占位符齐全」。
+   Format: one key per line, 51 translations separated by |, in the **same order**
+   as I18N_LANGS. Why not one object per language: a missing language is invisible
+   (a missing key is just blank), whereas a single line makes a missing or extra
+   segment obvious at a glance. test/i18n.test.mjs checks line by line: exactly 51
+   segments, no empty segment, no unknown key, all placeholders present.
 
-   ⚠ 译文里**不要**出现 | （它只当分隔符用）。
-   ⚠ 占位符写成 {name}，由 t(key, { name: … }) 填。
-   ⚠ 品牌词不翻译：CrispLogin / Chrome / Clash / PAC / UA / cookie 这些
-     在多数语言里都直接沿用原词，别硬译成当地说法。
+   ⚠ Do not use | in translations (it is only a separator).
+   ⚠ Placeholders are written {name} and filled by t(key, { name: … }).
+   ⚠ Brand terms are not translated: CrispLogin / Chrome / Clash / PAC / UA / cookie
+     are kept as-is in most languages; do not force a local word.
 
-   加一门语言：tools/add-langs.mjs（译文先写成 JSON，由它按位置并进来）。
-   生成 _locales：tools/locales.mjs（manifest 的 name/description 走它）。
+   Adding a language: tools/add-langs.mjs (write translations as JSON first, then it
+   merges them by position).
+   Generating _locales: tools/locales.mjs (manifest name/description go through it).
    ============================================================ */
 
-/* 语言清单：顺序 = 词典里的分段顺序，改这里必须同步改所有译文行。
-   名字一律用**该语言自己的写法**（English / العربية / 日本語…），
-   这样用户即使当前界面是看不懂的语言也能找到自己的那一项。 */
+/* Language list: the order equals the segment order in the dictionary. Changing
+   this requires updating every translation line.
+   Names are always written **in that language's own script** (English / العربية /
+   日本語…), so users can find their language even when the current UI language is
+   unreadable to them. */
 export const I18N_LANGS = [
   ['en', 'English'],
   ['ar', 'العربية'],

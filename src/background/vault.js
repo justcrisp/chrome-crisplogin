@@ -1,17 +1,20 @@
 /**
- * 容器快照库（Vault）。
+ * Container snapshot vault.
  *
- * 一条快照 = 该域的全部 cookie + 每个 origin 的 localStorage / sessionStorage。
- * 结构：
- *   { id, owner, label, createdAt, size, payload }        // 未设口令
- *   { id, owner, label, createdAt, size, enc: {iv,ct} }   // 设了口令
+ * One snapshot = all cookies for the domain plus localStorage / sessionStorage for
+ * each origin.
+ * Shape:
+ *   { id, owner, label, createdAt, size, payload }        // no passphrase
+ *   { id, owner, label, createdAt, size, enc: {iv,ct} }   // passphrase set
  *
- * **owner 是容器 id，一条快照只从属于一个容器。** 这是硬约束，不是展示过滤：
- * 别的容器来读、改、删，这里直接抛错（见 assertOwner）。列表也只在同 owner 里找，
- * 所以"共享一份快照"这件事在数据层就不存在，不需要锁来协调。
+ * **owner is the container id, and each snapshot belongs to exactly one container.**
+ * This is a hard constraint, not a display filter: another container trying to read,
+ * modify or delete it gets an error (see assertOwner). Lookups also search only the
+ * same owner, so "sharing a snapshot" does not exist at the data layer and needs no
+ * locks to coordinate.
  *
- * 注意：label 始终是明文（列表要在锁定状态下也能显示）。
- * 不要把敏感信息写进 label。
+ * Note: label is always plaintext (the list must show it while locked). Do not put
+ * sensitive information in label.
  */
 import { KEYS } from './store.js';
 import { t } from '../shared/i18n.js';
@@ -44,10 +47,11 @@ function byteSize(obj) {
 }
 
 /**
- * 从载荷里取"存这条时停在哪一页"，只留 http(s)、截断到合理长度。
+ * Read "which page this snapshot was saved on" from the payload, keep only
+ * http(s) and truncate to a sensible length.
  *
- * 存在元数据里（明文、不解密），因为它要回答的是"这个容器有哪些站点"，
- * 而不是任何秘密 —— 网址本身在历史记录里也是明文。
+ * Stored in metadata in plain text, because it answers "which sites does
+ * this container have", not a secret. URLs are plain text in history anyway.
  */
 function startUrlOf(payload) {
   const u = payload && payload.startUrl;
@@ -56,10 +60,12 @@ function startUrlOf(payload) {
 }
 
 /**
- * 归属校验。
+ * Ownership check.
  *
- * owner 为空表示"调用方没有容器上下文"（导出、维护脚本、老数据），此时不拦 ——
- * 拦了就没有任何入口能处理孤儿数据了。只要给了 owner，就必须严格相等。
+ * An empty owner means the caller has no container context (export,
+ * maintenance scripts, old data), and the check is skipped. Blocking it
+ * would leave orphan data with no entry point. When an owner is given, it
+ * must match exactly.
  */
 function assertOwner(entry, owner) {
   if (!owner) return;
@@ -206,10 +212,10 @@ export function createVault(chrome, store) {
   }
 
   /**
-   * 清理旧版本自定义容器自动持久化留下的隐藏条目。
-   *
-   * 这些条目的 kind/owner 只存在于历史数据里；新版本不会再写入。启动时
-   * 直接删掉，避免它们失去隐藏过滤后混进普通快照列表。
+   * Remove hidden entries left by auto-persisted custom containers in older
+   * versions. Their kind/owner exist only in historical data; new versions do
+   * not write them. Delete them on startup so they do not show up in the
+   * normal snapshot list once the hidden filter is gone.
    */
   async function purgeLegacyLive() {
     const domains = (await store.get(KEYS.domains, [])) || [];
@@ -257,10 +263,11 @@ export function createVault(chrome, store) {
   }
 
   /**
-   * 原地刷新一条快照 —— 自动保存走这条路。
+   * Refresh a snapshot in place. Auto save uses this path.
    *
-   * 为什么不用"删掉再存一条"：快照 id 会被容器记录里的 active / lastProfile 引用，
-   * 换 id 等于把绑定关系打断。自动保存必须是幂等的。
+   * Why not delete and save a new one: the snapshot id is referenced by
+   * active and lastProfile in the container record, so a new id breaks the
+   * binding. Auto save must be idempotent.
    */
   async function update(domain, id, { payload, label, identity, owner = '' } = {}) {
     const list = await readEntries(domain);
@@ -284,8 +291,9 @@ export function createVault(chrome, store) {
         delete e.enc;
       }
       e.size = size;
-      // 覆盖更新时"停在哪一页"也会变（同一个号可能从不同入口存进来），
-      // 跟着载荷走，别留着上一次的地址。
+      // On overwrite the "saved on" page changes too (the same account may be
+      // saved from a different entry point), so follow the payload and do not
+      // keep the previous address.
       const startUrl = startUrlOf(payload);
       if (startUrl) e.startUrl = startUrl;
       else delete e.startUrl;
@@ -309,11 +317,13 @@ export function createVault(chrome, store) {
       size: e.size,
       encrypted: !!e.enc,
       /**
-       * 存这条快照时停在哪一页。
+       * The page this snapshot was saved on.
        *
-       * 只放在元数据里，不解密也能读 —— 「这个容器里有哪些站点」那个列表要拿它
-       * 拼网址，而为了拼个网址就把每条快照的载荷解出来，既慢又要求口令已解锁。
-       * 老条目没有这个字段，调用方按 `https://<domain>/` 回落。
+       * Kept in metadata so it can be read without decrypting: the "sites in
+       * this container" list builds URLs from it, and decrypting every
+       * snapshot payload just to build a URL would be slow and require the
+       * passphrase to be unlocked. Old entries lack this field, and callers
+       * fall back to `https://<domain>/`.
        */
       startUrl: typeof e.startUrl === 'string' ? e.startUrl : '',
     };
@@ -327,11 +337,13 @@ export function createVault(chrome, store) {
   }
 
   /**
-   * 按「账号名」找一条快照 —— 导入时的同名判定用它。
+   * Find a snapshot by account label. Used for duplicate detection on import.
    *
-   * 比较**只在同一个容器里**做：快照从属于容器，两个容器各有一个「工作号」
-   * 是两回事，不是重名。给了 owner 就严格按 owner 过滤，没给就跨容器找。
-   * 名字是明文（列表在锁定状态下也要能显示），所以判重不需要口令。
+   * Comparison happens only inside one container: snapshots belong to
+   * containers, and two containers each having a "work" account is not a
+   * duplicate. With an owner the search is filtered strictly; without one it
+   * searches across containers. Labels are plain text (the list shows them
+   * while locked), so duplicate checks need no passphrase.
    */
   async function findByLabel(domain, label, { owner = '' } = {}) {
     const name = String(label || '').trim();
@@ -367,18 +379,21 @@ export function createVault(chrome, store) {
   }
 
   /**
-   * 复制一条快照：载荷原样复制，id 与时间戳全新。
-   * 加密状态下重新加密（不把解出来的明文写回磁盘）。
+   * Copy a snapshot: payload is copied as is, id and timestamps are new.
+   * In encrypted mode the copy is re-encrypted; decrypted plaintext is never
+   * written back to disk.
    *
-   * 两个归属参数不能合并：
-   *   - `owner` 是**调用方**的容器，用来做归属校验（assertOwner）；
-   *   - `to` 是**副本**归谁，不给就跟着源走。
+   * The two ownership arguments cannot be merged:
+   *   - `owner` is the caller's container, used for the ownership check
+   *     (assertOwner);
+   *   - `to` is the owner of the copy, defaults to the source owner.
    *
-   * 「复制这条快照」（同一个容器里多存一条）只传 `owner`；
-   * 「复制容器」（整份搬到另一个容器名下）要传 `{ owner: 源容器, to: 新容器 }`。
-   * 以前只有一个 owner、而且写成 `src.owner || owner`，源永远有 owner，
-   * 于是跨容器复制时副本还挂在老容器名下 —— 新容器里一条都看不到，
-   * 老容器里凭空多出几条同名快照。
+   * "Copy this snapshot" (one more entry in the same container) passes only
+   * `owner`. "Copy container" (move everything to another container) passes
+   * `{ owner: source, to: target }`. The old code had a single owner written
+   * as `src.owner || owner`, so the source owner always won and a cross
+   * container copy stayed under the old container: nothing appeared in the
+   * new container and the old one gained same-named snapshots.
    */
   async function clone(domain, id, { label, owner = '', to = '' } = {}) {
     const entries = await readEntries(domain);
@@ -395,8 +410,9 @@ export function createVault(chrome, store) {
   }
 
   /**
-   * 把一个容器名下的快照全部删掉 —— 容器被删时调用。
-   * 快照从属于容器，容器没了它们就没有任何入口能再看到，留着只是占空间。
+   * Delete all snapshots of a container. Called when the container is
+   * deleted. Snapshots belong to containers, so with the container gone they
+   * have no entry point left and only take up space.
    */
   async function removeByOwner(owner) {
     if (!owner) return 0;
@@ -413,10 +429,12 @@ export function createVault(chrome, store) {
   }
 
   /**
-   * 老数据收编：没有 owner 的条目统一归到指定容器。
+   * Adopt old data: entries without an owner go to the given container.
    *
-   * 这些是"快照还能被多个容器共用"那一版留下的，没有归属信息。归给默认容器
-   * 是最保守的选择：那是浏览器的主容器，老快照本来也多半是在它下面建的。
+   * These come from the version where a snapshot could be shared by several
+   * containers and have no owner. The default container is the safest choice:
+   * it is the browser's main container, and old snapshots were mostly created
+   * there.
    */
   async function adoptOrphans(owner) {
     if (!owner) return 0;
@@ -452,10 +470,11 @@ export function createVault(chrome, store) {
   }
 
   /**
-   * 导入。
+   * Import.
    *
-   * 导入进来的快照归 owner 指定的容器：文件里没有"导入到哪个容器"这个概念，
-   * 而归属是必填的 —— 落不到任何容器名下，导进来就等于凭空消失。
+   * Imported snapshots belong to the container given by owner: a file has no
+   * notion of "which container to import into", and ownership is required.
+   * A snapshot without a container would disappear from view.
    */
   async function importAll(obj, { replace = false, owner = '' } = {}) {
     if (!obj || !Array.isArray(obj.entries)) throw new Error(t('err.badFile'));

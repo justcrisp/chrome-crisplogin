@@ -1,22 +1,27 @@
 /**
- * src/shared/links.js —— 设置页页脚的三个出口（官网 / 反馈 / 隐私政策）。
+ * src/shared/links.js: the three footer links on the options page (website /
+ * feedback / privacy policy).
  *
- * 为什么地址要打包期注入而不是写死在 HTML 里：
- *   staging 与 production 是**两套站点**（域名都不同），隐私政策的路径还挂在
- *   Worker 的 BASE_PATH 下。写死一份的后果是测试包里的链接把人送到生产站，
- *   或者反过来 —— 两种都是"点了能开，但开的是错的那一份"。
+ * Why addresses are injected at build time instead of hard-coded in HTML:
+ *   staging and production are two separate sites (different domains), and the
+ *   privacy policy path also sits under the Worker's BASE_PATH. Hard-coding one sends
+ *   test-build links to the production site, or the reverse. Either way the link
+ *   opens something, just the wrong thing.
  *
- * 为什么留空时**整块不显示**（而不是画一个点了没反应的按钮）：
- *   地址没配就说明这一版还没准备好对外。判据放在 `footerLinks()` 里，
- *   调用方只管渲染返回的数组 —— 空数组 = 页脚那一行不存在。
+ * Why an empty address hides the whole row instead of drawing a dead button:
+ *   An unset address means this build is not ready for the public yet. The check
+ *   lives in `footerLinks()`; callers just render the returned array. An empty array
+ *   means the footer row does not exist.
  *
- * 判据与 src/shared/review.js 的 `storeUrl()` 是同一条：
- *   **只认 http(s):// 与 mailto:**。源码状态下占位串还在（`__CG_SITE_URL__`），
- *   它不匹配这两个前缀，于是自然被过滤掉 —— 不用再去正则里找"占位串的形状"，
- *   那个正则本身会被打包期的「残留占位符」检查当成漏注入，永远打不出包。
+ * The check matches `storeUrl()` in src/shared/review.js: **only http(s):// and
+ * mailto:** are accepted. In source mode the placeholder string is still there
+ * (`__CG_SITE_URL__`); it does not match either prefix, so it is filtered out
+ * naturally. There is no need to match "the shape of a placeholder" in the regex,
+ * which would itself be flagged as an un-injected placeholder by the build's
+ * leftover-placeholder check and make every build fail.
  */
 
-/** 打包期注入（见 tools/lib/config.mjs 的 buildPlaceholders）。 */
+/** Injected at build time (see buildPlaceholders in tools/lib/config.mjs). */
 export const LINKS_CFG = Object.freeze({
   site: '__CG_SITE_URL__',
   feedback: '__CG_FEEDBACK_URL__',

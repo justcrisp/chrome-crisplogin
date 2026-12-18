@@ -1,4 +1,4 @@
-/** popup / options 共用的消息与格式化工具。 */
+/** Messaging and formatting helpers shared by popup and options. */
 import { t } from './i18n.js';
 
 export async function send(msg) {

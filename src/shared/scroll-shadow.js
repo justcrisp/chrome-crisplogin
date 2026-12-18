@@ -1,12 +1,15 @@
 /**
- * 吸顶栏的投影只在「真的压住内容」时出现。
+ * The sticky bar's shadow appears only when it actually covers content.
  *
- * 常驻一道影是假的：滚到顶时栏下面什么都没有，那道影就落在第一行字上，
- * 看起来像脏 —— 这是"加景深"最容易翻车的地方，比不加还难看。
- * 所以这里只做一件事：滚过一点点之后给栏加 .is-lifted，CSS 里投影挂在那个类上。
+ * A permanent shadow is fake: at the top of the scroll there is nothing under the
+ * bar, so the shadow lands on the first line of text and looks like dirt. This is
+ * where "add depth" most often goes wrong, and it looks worse than no shadow.
+ * So this does one thing: after scrolling a little, add .is-lifted to the bar, and
+ * CSS attaches the shadow to that class.
  *
- * 阈值 2px 而不是 0：Chrome 在缩放、橡皮筋回弹、惯性滚动收尾时，
- * scrollTop 会出现 0.5 这种值，严格 `> 0` 会让影一闪一闪。
+ * Threshold is 2px rather than 0: during zoom, rubber-band bounce or the end of
+ * momentum scrolling, Chrome can report scrollTop values like 0.5. A strict `> 0`
+ * makes the shadow flicker.
  */
 
 const LIFT_AT = 2;

@@ -1,17 +1,19 @@
 /**
- * Cookie 层：读取 / 快照 / 恢复 / 抹除。
+ * Cookie layer: read, snapshot, restore, erase.
  *
- * 默认容器工作在 Chrome 默认 cookie store（"0"）里。自定义容器不经过这里：
- * 它的 cookie 存在隔离层维护的虚拟 jar 中，由 DNR 按标签页注入 / 拦截，
- * 因此真实 cookie store 不会收到自定义容器的 Set-Cookie。storeId 过滤保留，
- * 是为了兼容旧数据。
+ * The default container works in Chrome's default cookie store ("0"). Custom
+ * containers do not go through here: their cookies live in a virtual jar maintained
+ * by the isolation layer and are injected or blocked per tab by DNR, so the real
+ * cookie store never receives Set-Cookie headers from a custom container. The
+ * storeId filter is kept for compatibility with old data.
  *
- * 抹除有两条路径，职责不同：
+ * Erasing has two paths with different jobs:
  *  1. chrome.browsingData.remove({origins}, {cookies:true})
- *     —— 权威路径。按 origin 删 cookie 会连带清掉整个可注册域，
- *        并且能覆盖 CHIPS 分区 cookie（cookies.getAll 默认拿不到分区 cookie）。
- *  2. chrome.cookies.remove 逐个删
- *     —— 兜底。用于分区 cookie / 时序残留的补刀。
+ *     The authoritative path. Deleting cookies by origin also clears the whole
+ *     registrable domain, and it covers CHIPS partitioned cookies (cookies.getAll
+ *     does not return partitioned cookies by default).
+ *  2. chrome.cookies.remove, one at a time
+ *     The fallback path, used to sweep up partitioned cookies and timing leftovers.
  */
 export function createCookies(chrome) {
   function storesFor(storeId) {

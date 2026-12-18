@@ -1,30 +1,39 @@
 /**
- * 「带入」先问一句怎么带 —— popup 与侧边栏共用。
+ * "Bring in" first asks how to bring it, shared by popup and side panel.
  *
- * 两项都算"打开"，区别只在带不带登录态：
- *   - 仅打开网址：用目标容器现在的样子打开（它自己的 cookie / 存储 / 快照指针，都不动）；
- *   - 带上当前状态：把**当前容器**在这个域上的状态（cookie + 本地存储）搬过去，再打开这一页。
+ * Both options count as "open"; the difference is whether the signed-in state comes
+ * along:
+ *   - Open URL only: open it as the target container currently is (its own cookies,
+ *     storage and snapshot pointer stay untouched);
+ *   - Bring current state: move the current container's state for this domain
+ *     (cookies plus local storage) over, then open the page.
  *
- * 「带上当前状态」不是「带快照」：搬的是此刻的样子，不是某一条存下来的快照 ——
- * 当前容器可能一条快照都没有，目标容器也不会因此"使用中"哪一条。所以不需要选，
- * 也没得选；这正是它比"先切容器再切快照再找回来"省事的地方。
+ * "Bring current state" is not "bring snapshot": it moves the state as it is right
+ * now, not a stored snapshot. The current container may have no snapshots at all,
+ * and the target container does not become "using" one. So there is nothing to
+ * choose, which is exactly why it is less work than switching container, switching
+ * snapshot and coming back.
  *
- * 菜单只有两行，每行都是**一个动作**：`仅打开网址` / `带上当前状态`。
- * 以前把容器名写进句子里（`在 容器1 仅打开网址`），一行十几个字，读的是
- * "在哪儿、做什么"两件事；而菜单本来就贴在**那个容器**的卡片上弹出来，
- * 名字是已知的 —— 写进句子只是把上下文又抄了一遍。容器名留给 `ariaLabel`，
- * 读屏仍然知道这是往哪个容器带。
+ * The menu has two rows, each one action: `Open URL only` / `Bring current state`.
+ * Earlier versions put the container name into the sentence (`Open URL only in
+ * Container 1`), a dozen words per row reading "where, what". But the menu pops up
+ * attached to that container's card, so the name is already known; repeating it
+ * just copies the context again. The container name stays in `ariaLabel`, so screen
+ * readers still know which container is being used.
  *
- * 也**不放「取消」**：点外面、按 Esc、再点一次那颗按钮都是取消，菜单里再写一行
- * 只是把"怎么退出"当成一个动作列出来，反而让真正要选的两项混在三行里。
+ * There is no "Cancel" either: clicking outside, pressing Esc or clicking the button
+ * again all cancel. A cancel row would list "how to exit" as an action and bury the
+ * two real choices among three rows.
  *
- * 没有当前容器（比如这一页不在任何容器里）时不给「带上当前状态」：没东西可搬，
- * 留着它只会点了报错。
+ * When there is no current container (for example the page is in no container), the
+ * "Bring current state" option is not offered: there is nothing to move, and it
+ * would only fail when clicked.
  *
- * 这里只负责"问"，不负责发 OPEN_IN_SESSION：发消息要配按钮忙碌态、出错要 toast，
- * 那是各个页面自己的事（popup 和侧边栏的按钮形态也不一样）。
+ * This module only asks; it does not send OPEN_IN_SESSION. Sending messages needs
+ * button busy states and error toasts, which belong to each page (and the buttons
+ * look different in popup and side panel).
  *
- * 返回 `{ carryState, message }`；用户取消返回 null。
+ * Returns `{ carryState, message }`; returns null when the user cancels.
  */
 import { openMenu } from './menu.js';
 import { t } from './i18n.js';

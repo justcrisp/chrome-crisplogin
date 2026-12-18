@@ -1,22 +1,26 @@
 /**
- * 容器颜色 —— 服务端（后台）和页面共用同一份。
+ * Container colours, shared by the background and the pages.
  *
- * 为什么单独一个文件：这套颜色要**同时**喂给三个地方，而且必须一模一样，
- * 否则"同一个容器"在不同地方长得不像同一个：
- *   1. `chrome.tabGroups.update` 的标签组颜色（只认下面这 8 个名字）；
- *   2. `chrome.action.setBadgeBackgroundColor` 的徽标底色（要的是色值）；
- *   3. 容器卡片上那颗圆点（页面里，要的是色值）。
+ * Why a separate file: the same set of colours feeds three places and must be
+ * identical, otherwise "the same container" does not look like the same container in
+ * different places:
+ *   1. `chrome.tabGroups.update` tab group colour (only accepts the 8 names below);
+ *   2. `chrome.action.setBadgeBackgroundColor` badge background (wants a colour
+ *      value);
+ *   3. the dot on the container card (in the page, wants a colour value).
  *
- * 所以：**名字**给标签组，**色值**给徽标和圆点，两边从同一张表里取。
- * 不能各写一套 —— 那样标签组是 Chrome 的蓝，徽标是自己调的蓝，
- * 并排放着就是两个颜色。
+ * So **names** go to tab groups and **colour values** go to the badge and the dot,
+ * both from the same table. Writing two separate sets would make the tab group
+ * Chrome's blue and the badge a hand-tuned blue: two colours side by side.
  */
 
 /**
- * 标签组认的颜色名。**只能是这几个** —— 别的一律让 Chrome 报错。
+ * Colour names accepted by tab groups. **Only these**: anything else makes Chrome
+ * throw.
  *
- * 灰（grey）故意不用：它读起来像"没配色"，而这里每个容器都该有个颜色。
- * 顺序即"新容器优先拿哪个"的次序（见 `nextColor`）。
+ * Grey is deliberately unused: it reads as "no colour", and every container here
+ * should have a colour. The order is the order in which new containers pick colours
+ * (see `nextColor`).
  */
 export const GROUP_COLORS = [
   'blue',

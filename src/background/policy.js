@@ -1,11 +1,14 @@
 /**
- * 域名 / 作用域 / 策略 —— 纯函数，不依赖 chrome API，便于单测。
+ * Domains, scopes and policy. Pure functions with no chrome API dependency, so
+ * they are easy to unit test.
  */
 
 /**
- * 常见的"二级公共后缀"。完整 PSL 有近万条，这里收录中国大陆/港台/日韩/东南亚/
- * 欧美主要国家的双段后缀，以及常见的托管平台后缀（github.io 之类）。
- * 命中后作用域取三段，否则取两段。
+ * Common multi-part public suffixes. The full PSL has close to ten thousand
+ * entries; this list covers two-part suffixes for the major countries and regions
+ * of East and Southeast Asia, Europe and the Americas, plus common hosting-platform
+ * suffixes (github.io and similar). On a match the scope takes three labels;
+ * otherwise two.
  */
 const MULTI_PART_SUFFIXES = new Set([
   // 英国
@@ -93,8 +96,8 @@ export function normalizeHost(host) {
 }
 
 /**
- * 可注册域（eTLD+1）。用于把 mail.google.com / google.com 归到同一个作用域，
- * 避免"清了子域、漏了父域"。
+ * Registrable domain (eTLD+1). Used to group mail.google.com and google.com
+ * into one scope, so a child domain is not cleared while the parent stays.
  */
 export function registrableDomain(host) {
   const h = normalizeHost(host);
@@ -118,12 +121,14 @@ export function hostMatches(host, domain) {
 }
 
 /**
- * 构造 browsingData 需要的 origin 列表。
+ * Build the origin list browsingData needs.
  *
- * 存储类数据（localStorage / IndexedDB / CacheStorage）是**按完整 origin** 存的，
- * origin 含端口：http://127.0.0.1:3000 与 http://127.0.0.1 是两个不同的存储桶。
- * 所以除了按 host 补默认端口的两种 scheme，还要把真实导航中观察到的
- * 精确 origin（带端口）原样带上，否则非默认端口的站点会漏清。
+ * Storage data (localStorage, IndexedDB, CacheStorage) is stored per full
+ * origin, and an origin includes the port: http://127.0.0.1:3000 and
+ * http://127.0.0.1 are different storage buckets. So besides the two schemes
+ * with the default port for each host, include the exact origins observed in
+ * real navigation (with port). Otherwise sites on non-default ports are
+ * missed.
  */
 export function originsFor(domain, hosts = [], exactOrigins = []) {
   const d = normalizeHost(domain);
@@ -167,17 +172,22 @@ export const DEFAULT_POLICY = Object.freeze({
   autoProfile: '',       // 自动切换的目标快照 id
 
   /**
-   * 自动快照：在这个域被打开时，自动接上「这个容器上次用过的快照」。
+   * Auto snapshot: when the domain opens, pick up the snapshot this container
+   * used last.
    *
-   * 和 autoSwitch / autoProfile 的区别：那两个是用户显式指定"永远切到这一条"，
-   * 这里是"接着上次用"—— 指针由每次真正启用快照时自动更新，用户不用挑。
-   * 所以它在该容器还没有 active 快照时才生效，不覆盖用户当前的选择。
+   * Difference from autoSwitch / autoProfile: those are explicit user choices
+   * to always switch to one snapshot, while this continues from last time.
+   * The pointer is updated whenever a snapshot is actually applied, so the
+   * user does not choose. It only takes effect when the container has no
+   * active snapshot, and never overrides the current choice.
    *
-   * 只对**自定义容器**生效：默认容器是浏览器的主容器，它的登录态应该由用户
-   * 自己掌控，不该因为"上次用过"就被自动换掉。
+   * Only for custom containers: the default container is the browser's main
+   * container, and its login state should stay under the user's control, not
+   * be replaced because it was "used last time".
    *
-   * 指针（上次用的是哪条）**不在策略里**：快照从属于容器，指针也得按容器记，
-   * 存在 sessions 记录的 lastProfile 上。策略里只留"这个域要不要自动接"。
+   * The pointer (which snapshot was used last) is not in the policy: snapshots
+   * belong to containers and so does the pointer, stored as lastProfile on the
+   * session record. The policy only holds "should this domain auto resume".
    */
   autoSnapshot: false,
 
@@ -212,8 +222,9 @@ export function makePolicy(domain, patch = {}) {
 }
 
 /**
- * 最后一个该域标签页关闭后是否应触发清理。
- * 单独抽出来是为了能对它做回归测试（这是最容易写反的布尔条件）。
+ * Whether closing the last tab of a domain should trigger cleanup. Extracted
+ * as a function so it can have regression tests; this boolean is the easiest
+ * one to get backwards.
  */
 export function shouldWipeOnClose(policy, remainingTabs) {
   if (!policy) return false;
@@ -229,11 +240,13 @@ export function shouldWipeOnStartup(policy) {
 }
 
 /**
- * 打开页面后是否应自动切号。
- * 当前容器已经用的是目标时不再切 —— 否则 restore 触发的重新加载会无限循环。
+ * Whether opening a page should switch accounts automatically. Do not switch
+ * when the container already uses the target; otherwise the reload triggered
+ * by restore loops forever.
  *
- * currentId 必须由调用方按**当前容器**给出：同一个域在不同容器里用的是不同快照，
- * 拿域级字段判断会让另一个容器误以为"已经切好了"。
+ * currentId must come from the caller for the current container: the same
+ * domain uses different snapshots in different containers, and a domain-level
+ * field would make another container think it is already switched.
  */
 export function shouldAutoSwitch(policy, currentId = '') {
   if (!policy) return false;
@@ -243,13 +256,15 @@ export function shouldAutoSwitch(policy, currentId = '') {
 }
 
 /**
- * 打开页面后是否该自动接上「这个容器上次用过的快照」（自动快照）。
+ * Whether opening a page should pick up the snapshot this container used last
+ * (auto snapshot).
  *
- * currentId 是这个容器当前在该域上用的快照 id（'' = 还没用任何快照）；
- * lastId 是这个容器上次用过的快照 id（按容器记，见 sessions.lastProfile）。
- * 只在"这个容器还没用任何快照"时动手：一旦它已经用了某条（自动接上的，或者
- * 用户自己切过去的），就不再覆盖 —— 切号会抹掉当前登录态并重载页面，
- * 抢用户的选择代价太高。
+ * currentId is the snapshot this container uses on the domain ('' = none yet);
+ * lastId is the snapshot this container used last (per container, see
+ * sessions.lastProfile). It acts only when the container has no snapshot yet:
+ * once a snapshot is in use (auto resumed or chosen by the user), it does not
+ * override it. Switching wipes the current session and reloads the page, which
+ * is too high a price to pay over the user's choice.
  */
 export function shouldAutoRestore(policy, currentId = '', lastId = '') {
   if (!policy) return false;
@@ -259,18 +274,24 @@ export function shouldAutoRestore(policy, currentId = '', lastId = '') {
 }
 
 /**
- * 「指针说使用中，可那份登录态其实不在容器里」—— 需要重新灌一次。
+ * "The pointer says in use, but the session is not actually in the container"
+ * means it must be applied again.
  *
- * 为什么会有这种不一致：快照指针（`sessions.active`）落盘，而登录态本体在
- * 自定义容器的虚拟 jar 里，那份是 `chrome.storage.session`，浏览器一关就没了。
- * 于是重启之后，界面照旧显示「使用中」，页面却是登出状态 —— 用户看到的是
- * "过一段时间回来，号就掉了"，而手动切一下别的快照再切回来又好了。
+ * Why this mismatch exists: the snapshot pointer (`sessions.active`) is
+ * persisted, while the session itself for a custom container lives in the
+ * virtual jar in `chrome.storage.session`, which is cleared when the browser
+ * closes. After a restart the UI still says "in use" while the page is signed
+ * out. The user sees the account gone after a while, and switching to another
+ * snapshot and back fixes it.
  *
- * 判据用**收据**而不是"jar 里有没有 cookie"：收据是"指针写下时，登录态确实
- * 灌进去了"这件事的凭证，和 cookie 数量无关。有些站点登录态全在 localStorage，
- * jar 本来就是空的；按 cookie 判断会让它们每次加载都重灌一遍（无限重载）。
+ * The test uses a receipt, not "does the jar have cookies": a receipt records
+ * that the session was actually applied when the pointer was written, and has
+ * nothing to do with cookie count. Some sites keep the whole session in
+ * localStorage and the jar is empty; testing cookies would re-apply on every
+ * load (infinite reload).
  *
- * `appliedId` 与 `currentId` 相等 → 灌过，什么都不做；不等（含空）→ 需要重灌。
+ * appliedId equals currentId means it was applied, so do nothing. Otherwise
+ * (including empty) it needs to be applied again.
  */
 export function needsSnapshotReapply({ currentId = '', appliedId = '' } = {}) {
   if (!currentId) return false;

@@ -1,24 +1,29 @@
 /* ============================================================
-   界面语言（i18n）
+   UI language (i18n)
    ============================================================
 
-   为什么不用 Chrome 自带的 _locales / chrome.i18n：
-   它按**浏览器语言**决定，装完就定死了 —— 而设置页里要能手动选语言（选完当场生效），
-   所以自己带一份词典。默认英文，没选过就按 navigator.language 自动适配。
+   Why not Chrome's built-in _locales / chrome.i18n:
+   It follows the **browser language** and is fixed after installation, while the
+   options page must let users pick a language manually (taking effect immediately).
+   So the extension carries its own dictionary. The default is English; if no choice
+   has been made, it adapts from navigator.language.
 
-   _locales 仍然要生成（tools/locales.mjs），但它只负责 **manifest 的
-   name / short_name / description** —— 那是 chrome://extensions 和应用店
-   显示的东西，静态文件改不了，只能走 Chrome 那一套。
+   _locales still has to be generated (tools/locales.mjs), but it only covers the
+   manifest's name / short_name / description: those are what chrome://extensions
+   and the store show, and static files cannot be changed at runtime, so Chrome's
+   own mechanism is the only way.
 
-   词典格式（见 i18n-dict.js）：一行一个 key，51 段译文用 | 分隔，
-   顺序**必须**与 I18N_LANGS 一致。为什么不用「一门语言一个对象」：
-   那样漏一门是看不出来的（少个 key 就是空白），而一行到底就摆在那儿 ——
-   少一段、多一段一眼可见。test/i18n.test.mjs 逐行核对「正好 51 段、没有空段」。
+   Dictionary format (see i18n-dict.js): one key per line, 51 translations separated
+   by |, in the **same order** as I18N_LANGS. Why not one object per language: a
+   missing language is invisible (a missing key is just blank), whereas a single line
+   makes a missing or extra segment obvious at a glance. test/i18n.test.mjs checks
+   line by line: exactly 51 segments, no empty segment.
 
-   与 keyword-masker 的差别：那边是 classic script（content.js 要按
-   all_frames 注入），只能挂 var 全局；这里三个页面都是 ESM，内容脚本
-   只是几个 shim、没有界面文案，所以做成正常模块 —— 但**词典格式、
-   语言清单、取词/回退语义**完全一致，译文可以互相搬。
+   Difference from keyword-masker: there it is a classic script (content.js is
+   injected with all_frames), so it can only hang a global var. Here all three pages
+   are ESM and the content scripts are a few shims with no UI copy, so this is a
+   normal module. But the **dictionary format, language list and lookup/fallback
+   semantics** are identical, so translations can be moved between them.
    ============================================================ */
 
 import { I18N_LANGS, I18N_RAW } from './i18n-dict.js';

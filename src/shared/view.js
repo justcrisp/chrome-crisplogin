@@ -1,13 +1,17 @@
 /**
- * iOS 风格「推进」转场 —— popup 与侧边栏共用。
+ * iOS-style push transition, shared by popup and side panel.
  *
- * 打开：详情视图从右侧推入，底层页面同时左移 26% 并压暗（iOS 导航栈 push）。
- * 关闭：反向播放，播放期间视图仍然可交互，播完才把 visibility 关掉。
- * 返回：左边缘按住往右拖，跟手移动；松手时拖过 1/3 才真的返回，否则回弹。
+ * Open: the detail view pushes in from the right while the underlying page shifts
+ * left by 26% and dims (iOS navigation stack push).
+ * Close: plays in reverse; the view stays interactive during the animation, and
+ * visibility is turned off only when it ends.
+ * Back: press and drag from the left edge, moving with the finger; on release it
+ * actually goes back only past 1/3, otherwise it springs back.
  *
- * 状态只落在 CSS 类上（.is-open / .is-pushed / .is-dragging），
- * JS 只在拖动过程中写内联 transform；松手后立刻清掉内联值，
- * 剩下的行程交给 CSS 过渡 —— 否则动画会被内联值钉死在原地。
+ * State lives only in CSS classes (.is-open / .is-pushed / .is-dragging). JS writes
+ * inline transform only during the drag and clears it as soon as the finger is
+ * released, leaving the rest of the motion to CSS transitions. Otherwise the inline
+ * value would pin the animation in place.
  */
 
 import { watchBarLift } from './scroll-shadow.js';

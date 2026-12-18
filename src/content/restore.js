@@ -1,15 +1,18 @@
 /**
- * document_start 注入：把快照里的 localStorage / sessionStorage 灌回页面。
+ * Injected at document_start: writes the snapshot's localStorage / sessionStorage
+ * back into the page.
  *
- * 为什么要在 document_start？
- *   站点通常一启动就从 localStorage 读 token。晚一步写，页面已经用"空存储"
- *   跑完了初始化（表现为恢复完还是登出状态）。document_start 早于页面任何脚本，
- *   是唯一能抢在应用初始化之前的位置。
+ * Why document_start?
+ *   Sites usually read tokens from localStorage as soon as they start. Write one
+ *   step later and the page has already initialised with empty storage (the restore
+ *   finishes but the user is still signed out). document_start runs before any page
+ *   script, the only place that can get ahead of application initialisation.
  *
- * 为什么要 reload 一次？
- *   chrome.storage.session.get 是异步 IPC，极端情况下页面脚本可能先跑。
- *   写完再 reload 一次，让应用带着完整存储重新初始化，结果是确定的。
- *   用 sessionStorage 里的标记做闩，保证最多只 reload 一次，不会死循环。
+ * Why reload once?
+ *   chrome.storage.session.get is an async IPC, so in extreme cases page scripts may
+ *   run first. Writing and then reloading makes the app initialise with complete
+ *   storage, so the result is deterministic. A flag in sessionStorage acts as a
+ *   latch, guaranteeing at most one reload and no loop.
  */
 (() => {
   const MARK = '__dc_restoring';

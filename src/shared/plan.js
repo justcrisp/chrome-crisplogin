@@ -1,14 +1,17 @@
 /**
- * src/shared/plan.js —— 档位（FREE / PRO）在界面上的表达
+ * src/shared/plan.js: how the plan (FREE / PRO) appears in the UI
  *
- * 只有一个落点：**功能名后面的「PRO」标记**（没解锁时旁边带一把锁，解锁后只剩「PRO」）。
- * logo 角标那枚 7.5px 的 FREE 贴纸已经删掉 —— 它压在图标角上读不出来，
- * 只在标题旁多一块噪点；档位信息留给这里和设置页的授权区。
+ * It has one place only: **the "PRO" tag after a feature name** (with a lock next to
+ * it when locked, just "PRO" once unlocked). The 7.5px FREE sticker on the logo
+ * corner was removed: it was unreadable at that size and only added noise next to
+ * the title. Plan information lives here and in the licence section of the options
+ * page.
  *
- * 为什么状态只落在 `<html data-plan>` 一个属性上：
- *   「带不带锁」是纯样式差异，写成一个属性选择器，每次渲染就不必去翻一遍 DOM；
- *   菜单那种运行时拼出来的节点也能自动跟上 —— 它只负责长得对（见 icons.js 的
- *   `proTag()`），要不要露锁由根属性一个人说了算。
+ * Why the state lives in a single `<html data-plan>` attribute:
+ *   Whether the lock shows is a pure styling difference. As an attribute selector,
+ *   rendering never has to walk the DOM again, and nodes built at runtime (like
+ *   menus) follow automatically. They only have to look right (see `proTag()` in
+ *   icons.js); whether the lock appears is decided by the root attribute alone.
  */
 import { lockGlyph } from './icons.js';
 

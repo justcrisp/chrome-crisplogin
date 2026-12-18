@@ -1,22 +1,28 @@
 /**
- * MAIN-world UA 覆盖：让页面里的 JS 和请求头自称同一个人。
+ * MAIN-world UA override: makes the page's JS and its request headers claim the
+ * same identity.
  *
- * DNR 只能改网络头，改不了 `navigator.userAgent`。要让 `if (/iPhone/.test(
- * navigator.userAgent)) location.replace('/m')` 这种**在 <head> 里同步跑**的
- * 判断看到假身份，覆盖必须在 document_start 就位，而且那一刻就得知道 UA。
+ * DNR can only change network headers, not `navigator.userAgent`. For a synchronous
+ * check in <head> such as `if (/iPhone/.test(navigator.userAgent)) location.replace('/m')`
+ * to see the fake identity, the override must be in place at document_start and must
+ * already know the UA at that moment.
  *
- * 所以有两条路，缺一不可：
- *   1. **同步**：扩展打开标签页时把 UA 塞进 URL fragment（`#__crisplogin__…;ua=…`），
- *      storage-shim 在 document_start 解析出来，通过 `__crisploginUaHint` 交给我们。
- *      首次导航就能生效 —— 这正是 UA 最要紧的时刻。
- *   2. **异步**：用户自己开的标签页（Cmd+T、地址栏输入）没有 fragment，只能等
- *      ISOLATED 的桥接问后台要配置（通常几毫秒）。晚到总比没有好，而且刷新后
- *      只要窗口还是同一个容器，第二次导航就走上一条路了。
+ * So there are two paths, and both are required:
+ *   1. **Synchronous**: when the extension opens a tab it puts the UA into the URL
+ *      fragment (`#__crisplogin__…;ua=…`). storage-shim parses it at document_start
+ *      and hands it to us via `__crisploginUaHint`. This works on the first
+ *      navigation, which is exactly when the UA matters most.
+ *   2. **Asynchronous**: tabs the user opens (Cmd+T, typing in the address bar) have
+ *      no fragment, so the ISOLATED bridge has to ask the background for config
+ *      (usually a few milliseconds). Late is better than never, and after a reload,
+ *      as long as the window is still the same container, the next navigation takes
+ *      the first path.
  *
- * 覆盖的不只是 `userAgent`：只改它、留着真实的 `platform` / `userAgentData`，
- * 指纹会自相矛盾 —— 那比"什么都没改"更容易被识破。所以整组一起改，
- * 取值规则和 `src/shared/ua.js` 的 `uaProfile()` 保持一致
- * （两边都只吃 UA 串，靠 `test/ua.test.mjs` 钉住不许漂）。
+ * More than `userAgent` is overridden: changing only that while leaving the real
+ * `platform` / `userAgentData` makes the fingerprint contradict itself, which is
+ * easier to detect than changing nothing. So the whole set changes together, and
+ * the value rules match `uaProfile()` in `src/shared/ua.js` (both take only the UA
+ * string, and test/ua.test.mjs pins them so they cannot drift apart).
  */
 (() => {
   if (window.__crisploginUaInstalled) return;

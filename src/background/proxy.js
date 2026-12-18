@@ -1,14 +1,17 @@
 /**
- * 代理库 + `chrome.proxy` 的落地。
+ * Proxy library plus the chrome.proxy plumbing.
  *
- * 分工：
- *   - `src/shared/proxy.js` 是纯函数（解析 / 规范化 / 换算配置），可单测；
- *   - 这里负责读写 `chrome.storage.local` 的代理库、把配置写进 Chrome、
- *     以及在代理挑战时把凭据递出去。
+ * Division of labour:
+ *   - `src/shared/proxy.js` is pure functions (parse, normalise, convert settings)
+ *     and can be unit tested;
+ *   - this file owns reading and writing the proxy library in chrome.storage.local,
+ *     writing settings into Chrome, and handing over credentials on a proxy
+ *     challenge.
  *
- * 为什么代理挂在**容器**上而不是标签页上：Chrome 的代理设置是整个 profile 一份，
- * PAC 也拿不到 tabId。所以"每个容器一个出口"只能靠"谁是活动标签页就用谁的代理"
- * 来实现（调用点在 app.js）。这里只管"把某一条写进去 / 撤掉"。
+ * Why proxies attach to containers rather than tabs: Chrome has one proxy setting
+ * per profile, and PAC scripts get no tabId either. So "one egress per container"
+ * can only work by using the active tab's container's proxy (the call site is in
+ * app.js). This file only writes or removes one entry.
  */
 import { KEYS } from './store.js';
 import {
@@ -36,15 +39,18 @@ export function createProxyAgent({ chrome, store }) {
   let restored = null;
 
   /**
-   * 把上次"写过什么"从 session storage 取回来。
+   * Read back from session storage what was last written.
    *
-   * 为什么非要落盘：`chrome.proxy.settings.set` 会打断正在走的连接，所以 `apply()`
-   * 靠"指纹没变就跳过"来避免反复写。但 MV3 的 service worker 几十秒就被回收，
-   * 内存变量跟着没了 —— 醒来后指纹是空的，第一次同步就会对着同一份配置再写一遍，
-   * 活动标签页的连接被莫名重置，而且界面上"生效中"也会先错一会儿。
+   * Why it must be persisted: `chrome.proxy.settings.set` interrupts open
+   * connections, so `apply()` skips writes when the fingerprint has not
+   * changed. But the MV3 service worker is reclaimed after tens of seconds
+   * and in-memory state is lost. After waking up the fingerprint is empty,
+   * the first sync writes the same config again, connections of the active
+   * tab are reset for no reason, and the "active" label in the UI is wrong
+   * for a while.
    *
-   * 放 session（不是 local）：浏览器重启后 Chrome 自己也会把代理设置清掉，
-   * 那份记账跟着失效才是一致的。
+   * Stored in session storage, not local: Chrome clears its proxy settings on
+   * browser restart, so the record should expire together with them.
    */
   function restore() {
     if (!restored) {
@@ -108,16 +114,19 @@ export function createProxyAgent({ chrome, store }) {
     const base = idx >= 0 ? list[idx] : {};
     const patch = { ...base, ...input, id: id || undefined };
 
-    // 密码不下发到界面（设置页那个框永远是空的），所以空值只能理解成"不改"。
-    // 真要彻底去掉认证，把**用户名**也清空 —— 没有用户名就不存在认证这回事，
-    // 这时才允许密码跟着变空。
+    // Passwords are never sent to the UI (the field in settings is always
+    // empty), so an empty value can only mean "do not change". To remove
+    // authentication entirely, clear the username too: without a username
+    // there is no authentication, and only then may the password become empty.
     if (idx >= 0 && base.password && !String(input.password ?? '').trim()) {
       if (String(patch.username ?? '').trim()) patch.password = base.password;
     }
 
-    // 本地 PAC 的脚本文本同理：可能上百 KB，不随条目下发到界面，所以编辑时
-    // 它也是空的。空值 = 不改；要换脚本就重新选一个文件。
-    // 少了这一段，改个名字就会把脚本洗掉，保存直接报"本地 PAC 要先选一个文件"。
+    // Same for a local PAC script text: it can be hundreds of KB and is not
+    // sent to the UI with the entry, so the field is empty while editing.
+    // Empty means no change; to replace the script, pick a new file.
+    // Without this, renaming an entry would wipe its script and saving would
+    // fail with "choose a file for the local PAC".
     const nextKind = input.kind === 'pac' ? 'pac' : 'fixed';
     if (idx >= 0 && base.kind === 'pac' && base.pacMode === 'local' && nextKind === 'pac') {
       const mode = input.pacMode === 'local' ? 'local' : 'url';
@@ -135,18 +144,21 @@ export function createProxyAgent({ chrome, store }) {
     const out = idx >= 0 ? list.map((p) => (p.id === next.id ? next : p)) : [...list, next];
     await write(out);
 
-    // 正在生效的那条被改了 → 立刻重写一次，否则"改了等于没改"。
-    // 只改密码时 proxyKey 不变，apply 会走 unchanged 分支，不会打断连接。
+    // The entry in use was edited, so write it again now, otherwise the edit
+    // has no effect. When only the password changes proxyKey stays the same,
+    // apply() takes the unchanged branch and open connections are not cut.
     if (appliedProxyId && appliedProxyId === next.id) await apply(next);
     return next;
   }
 
   /**
-   * 批量并入代理条目 —— 只给「加密备份恢复」用。
+   * Merge proxy entries in bulk. Used only by encrypted backup restore.
    *
-   * 和容器不同，**同 id 的整条覆盖**：代理是"配置"而不是"状态"，
-   * 备份里的那一份就是用户想恢复的那一份（端口 / 凭据 / PAC 脚本）。
-   * 坏条目跳过而不是让整份备份失败 —— 一条 PAC 写坏了不该赔上其余 20 条。
+   * Unlike containers, an entry with the same id is replaced completely: a
+   * proxy is configuration, not state, and the copy in the backup is the one
+   * the user wants back (port, credentials, PAC script). Bad entries are
+   * skipped instead of failing the whole backup: one broken PAC should not
+   * cost the other 20 entries.
    */
   async function merge(rows) {
     const list = await read();
@@ -181,10 +193,12 @@ export function createProxyAgent({ chrome, store }) {
     const hit = list.find((p) => p.id === key);
     if (!hit) return false;
     await write(list.filter((p) => p.id !== key));
-    // 只清"哪一条在生效"，**不动 appliedKey**：Chrome 里的那份配置还在，
-    // 它不知道条目被删了。跟着清掉的话，调用方随后 apply(null) 会因为
-    // "key 没变"被跳过，结果 Chrome 里留着一条指向已删除代理的配置 ——
-    // 用户以为自己在直连，其实所有请求都还在往那个出口走。
+    // Clear only "which entry is active" and leave appliedKey alone: Chrome
+    // still holds the config and does not know the entry was deleted. If
+    // appliedKey were cleared too, a later apply(null) would be skipped as
+    // "key unchanged" and Chrome would keep a config pointing at a deleted
+    // proxy. The user thinks they are direct, but requests still use that
+    // egress.
     if (appliedProxyId === key) {
       appliedProxyId = '';
       remember();
@@ -211,11 +225,12 @@ export function createProxyAgent({ chrome, store }) {
   }
 
   /**
-   * 重新问一次 Chrome"现在是谁在管代理"。
+   * Ask Chrome again who controls the proxy right now.
    *
-   * `levelOfControl` 会在扩展之外被改掉（用户在系统设置里配了代理、装了别的代理扩展、
-   * 企业策略推下来），而 service worker 醒来时内存里是空的。界面要如实说"被谁接管"，
-   * 就不能拿一个可能过期的缓存冒充现状。
+   * `levelOfControl` changes outside the extension (a system proxy, another
+   * proxy extension, enterprise policy), and a service worker wakes up with
+   * empty memory. The UI has to report who took over, so a possibly stale
+   * cache cannot stand in for the current state.
    */
   async function refresh() {
     await restore();
@@ -224,10 +239,10 @@ export function createProxyAgent({ chrome, store }) {
   }
 
   /**
-   * 把一条代理写进 Chrome；`null` = 撤掉（回到"不接管"）。
-   *
-   * 同一条重复写会被跳过：`tabs.onActivated` / `onUpdated` 会把这里当热点调用，
-   * 每次都真的 `settings.set` 会打断正在走的连接。
+   * Write one proxy to Chrome; `null` removes it and returns to "not
+   * controlled". Writing the same entry again is skipped: tabs.onActivated
+   * and onUpdated call this often, and calling settings.set every time would
+   * interrupt open connections.
    */
   async function apply(proxy) {
     if (!supported()) {
@@ -257,10 +272,11 @@ export function createProxyAgent({ chrome, store }) {
   }
 
   /**
-   * 代理认证挑战要用的凭据。
+   * Credentials for a proxy authentication challenge.
    *
-   * 只在 `host:port` 命中代理库某一条时给出去 —— 页面自己的 401 不归这里管
-   * （见 app.js 里对 `details.isProxy` 的判断）。凭据不落日志、不进快照。
+   * Returned only when host:port matches an entry in the proxy library. A
+   * page's own 401 is not handled here (see the details.isProxy check in
+   * app.js). Credentials are never logged and never stored in snapshots.
    */
   async function credentialsFor(host, port) {
     const h = String(host || '')

@@ -1,12 +1,14 @@
 /**
- * 行内小图标 + 图标按钮 —— popup 与侧边栏共用。
+ * Inline small icons and icon buttons, shared by popup and side panel.
  *
- * 为什么用 SVG 而不是「名 / 复 / ×」这种单字：快照行有三个操作
- * （改名 / 复制 / 删除），中文单字既不像图标，也很难一眼分出主次。
- * 图标 + 悬浮说明（title）更省地方，也不用为每个动作挑一个汉字。
+ * Why SVG instead of single-character labels such as "名 / 复 / ×" (single Chinese
+ * characters for rename, copy and delete): a snapshot row has three actions
+ * (rename / copy / delete), and those characters do not look like icons and are hard
+ * to rank by importance at a glance. Icon plus tooltip (title) saves space and avoids
+ * picking a character for every action.
  *
- * 所有图标都是 14×14 的线性图标，颜色吃 currentColor —— 按钮的状态色一变，
- * 图标跟着变，不需要为每个状态再配一套图。
+ * All icons are 14×14 line icons and take currentColor: when a button's state colour
+ * changes, the icon changes with it, with no second set of images per state.
  */
 import { t } from './i18n.js';
 

@@ -1,21 +1,29 @@
 /**
- * 容器卡片 —— popup 与侧边栏共用同一份。
+ * Container card, shared by popup and side panel.
  *
- * 为什么要抽出来：这张卡上有 5 个动作（编辑 / 删除 / 复制 / 带入 / 站点），
- * 而一行只放得下 3 个图标。以前两个页面各写一份 DOM，改一次就得同步改两处，
- * 漏一处就变成"popup 里有、侧边栏里没有"。
+ * Why extracted: the card has 5 actions (edit / delete / copy / bring in / sites),
+ * and a row fits only 3 icons. Previously both pages each wrote their own DOM, so
+ * every change had to be made twice; missing one meant "present in popup, absent in
+ * side panel".
  *
- * 布局规则：
- *   - 一行**最多 3 个**图标按钮，超出的收进右侧的「⋮」菜单；
- *   - 顺序即优先级：编辑、删除、复制、带入、站点。前三个永远露在外面；
- *   - 动作不足 4 个时不出「⋮」—— 一个只装一项的"更多"比直接把那项放出来更烦。
+ * Layout rules:
+ *   - at most **3** icon buttons per row; extra actions go into the "⋮" menu on the
+ *     right;
+ *   - order is priority: edit, delete, copy, bring in, sites. The first three are
+ *     always visible;
+ *   - fewer than 4 actions means no "⋮": a "more" menu holding one item is more
+ *     annoying than just showing that item.
  *
- * 「⋮」里的项写成"动作"，不写"这块数据是什么"：`打开当前页` / `选择记住的站点`，
- * 而不是 `把当前页带进来` / `打开这个容器里的站点` —— 菜单是问"点了会发生什么"。
- * 每一项左边带一个和外面那排按钮同源的图标，扫起来不用逐字读。
+ * Items in "⋮" are written as actions, not as descriptions of the data:
+ * `Open current page` / `Choose remembered site`, not `Bring in the current page` /
+ * `Open sites in this container`. The menu asks "what happens when I click". Each
+ * item has an icon from the same source as the buttons outside, so the list can be
+ * scanned without reading every word.
  *
- * 这里只画 DOM 和"点哪个调哪个"，具体动作由页面注入 —— 改名在两个页面里
- * 是两种编辑器（popup 是内嵌表单，侧边栏是浮层），硬合并只会把差异藏进分支里。
+ * This module only draws DOM and maps clicks to callbacks; the pages inject the
+ * actual actions. Renaming is two different editors in the two pages (an inline form
+ * in the popup, an overlay in the side panel), and merging them would only hide the
+ * difference in branches.
  */
 import { actionButton, icon } from './icons.js';
 import { openMenu } from './menu.js';

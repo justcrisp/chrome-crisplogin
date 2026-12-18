@@ -1,11 +1,13 @@
 /**
- * chrome.storage 的薄封装。
+ * Thin wrapper around chrome.storage.
  *
- * local   —— 落盘：策略、快照、域名索引
- * session —— 仅内存（浏览器关闭即失效）：tab→域名映射、待恢复载荷、解钥缓存
+ * local   : persisted: policy, snapshots, domain index
+ * session : memory only (gone when the browser closes): tab→domain map, pending
+ *           restore payloads, key cache
  *
- * 把"临时状态"放进 session 是刻意的：浏览器重启后 session 自动清空，
- * 天然避免"幽灵 tab 条目"这类状态残留 bug。
+ * Keeping transient state in session is deliberate: session is cleared automatically
+ * on browser restart, which naturally avoids stale-state bugs such as ghost tab
+ * entries.
  */
 export function createStore(chrome) {
   const local = chrome.storage.local;

@@ -1,36 +1,45 @@
 /**
- * src/shared/analytics.js —— 功能使用统计（GA4 Measurement Protocol）
+ * src/shared/analytics.js: feature usage analytics (GA4 Measurement Protocol)
  *
- * ── 为什么不用 gtag.js ────────────────────────────────────────────────
- * MV3 的 CSP 禁止加载远程脚本。官网那套「动态插入 googletagmanager.com/gtag/js」
- * 在扩展里根本跑不起来（控制台一行 CSP 报错，然后静默无数据）。所以扩展改成
- * **直发** Measurement Protocol：一个 POST 到 /mp/collect，不带 cookie、不加载
- * 任何第三方代码。代价是没有 gtag 的自动采集（page_view / scroll 那些）——
- * 那些本来也不该有：扩展没有"页面"，用户在意的是**功能有没有被用到**。
+ * -- Why not gtag.js -------------------------------------------------
+ * The MV3 CSP blocks remote scripts. The website's "dynamically insert
+ * googletagmanager.com/gtag/js" approach cannot run in an extension at all (one CSP
+ * error in the console, then silently no data). So the extension sends Measurement
+ * Protocol events directly: one POST to /mp/collect, no cookies, no third-party code
+ * loaded. The cost is losing gtag's automatic collection (page_view, scroll and so
+ * on), which should not be there anyway: an extension has no "page", and what matters
+ * is whether features get used.
  *
- * ── 三条硬规则 ────────────────────────────────────────────────────────
- *   1. **没配就一个请求都不发。** `[analytics]` 的 id / secret 任一为空，
- *      或者测量 ID 形状不对（比如填了老的 UA-），整个模块退化成空操作。
- *      开发期 / 测试里永远走这条路 —— 所以 `npm test` 不会往 Google 打请求。
- *   2. **绝不发内容，只发形状。** 参数里只有动作名、成不成功、是不是被 PRO 拦下、
- *      免费还是 PRO。页面 URL / 标题 / 域名 / 快照内容 / 授权码一个字节都不出本机。
- *      白名单在 TRACKED_ACTIONS，参数在 sanitize() 里逐项过。
- *   3. **统计失败不能影响功能。** track() 是同步的、不返回 Promise、内部吞掉
- *      一切异常 —— 统计挂了最多是少一条数据，绝不能让「切号失败」变成
- *      「切号成功但界面报错」。
+ * -- Three hard rules ------------------------------------------------
+ *   1. **If it is not configured, send nothing at all.** If either the id or secret
+ *      under `[analytics]` is empty, or the measurement ID has the wrong shape (for
+ *      example an old UA- value), the whole module degrades to a no-op. Development
+ *      and tests always take this path, so `npm test` never sends requests to Google.
+ *   2. **Never send content, only shape.** Parameters contain only the action name,
+ *      whether it succeeded, whether PRO blocked it, and free vs PRO. Page URL,
+ *      title, domain, snapshot contents and licence codes never leave the machine,
+ *      not one byte. The allowlist is TRACKED_ACTIONS, and sanitize() checks each
+ *      parameter.
+ *   3. **Analytics failure must not affect features.** track() is synchronous,
+ *      returns no Promise, and swallows all exceptions internally. At worst analytics
+ *      loses a data point; it must never turn "account switch failed" into "account
+ *      switch succeeded but the UI shows an error".
  *
- * ── 为什么在后台发，不在页面发 ────────────────────────────────────────
- * 所有功能都收敛到后台的消息路由（src/background/app.js 的 onMessage），
- * 在那里挂一次就覆盖了 popup / 侧边栏 / 设置页 / 右键菜单四个入口。
- * 页面各自埋点的后果是"新加一个入口忘了埋"，而那种漏是看不出来的。
+ * -- Why send from the background, not from pages --------------------
+ * Every feature funnels through the background's message router (onMessage in
+ * src/background/app.js). Hooking it once covers all four entry points: popup, side
+ * panel, options page and context menu. Instrumenting each page separately means
+ * "a new entry point forgot to track", and that kind of gap is invisible.
  */
 
 /**
- * 打包期注入的对象字面量（kind: 'json'，源码里**不带引号**）。
+ * Object literal injected at build time (kind: 'json', written **without quotes** in
+ * source).
  *
- * 直接跑源码时 `__CG_ANALYTICS_CFG__` 这个标识符根本不存在，裸引用会抛
- * ReferenceError 把整个模块带崩 —— 所以必须先 `typeof` 再取值。
- * 这是全仓库唯一一种"注入成对象"的占位符，别的都是字符串。
+ * Running the source directly, the identifier `__CG_ANALYTICS_CFG__` does not exist,
+ * and a bare reference throws ReferenceError and crashes the whole module. So check
+ * `typeof` first. This is the only placeholder in the repository that is injected as
+ * an object; all others are strings.
  */
 const RAW = (typeof __CG_ANALYTICS_CFG__ !== 'undefined' && __CG_ANALYTICS_CFG__) || null;
 

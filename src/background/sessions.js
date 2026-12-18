@@ -1,17 +1,21 @@
 /**
- * 容器库（Session Store）。
+ * Container store.
  *
- * 这里的「容器」不是 Chrome profile（扩展创建不了 profile），而是用户可命名的
- * 工作容器：
- *   - isolated：自定义容器。默认在当前窗口开标签页，也可以选用一个独立的
- *               普通窗口；使用 DNR 虚拟 cookie jar + 页面存储命名空间，
- *               与其他容器分开。关闭它所在的窗口或关掉该域最后一个标签页时
- *               只清理它自己的虚拟数据与历史，不碰真实 cookie / 站点数据。
- *               它不是 Chrome profile，也不使用无痕窗口。
- *   - normal  ：普通窗口里的逻辑容器，用 Chrome 标签组把它的标签页圈起来，
- *               共享 Chrome 默认 cookie store，是否清理由「自动清理」开关决定。
+ * "Container" here does not mean a Chrome profile (extensions cannot create
+ * profiles). It means a work container the user can name:
+ *   - isolated: a custom container. It opens tabs in the current window by default,
+ *               or in its own normal window if chosen. It uses a DNR virtual cookie
+ *               jar plus a page-storage namespace and is separate from other
+ *               containers. Closing its window or the last tab for the domain
+ *               clears only its own virtual data and history, never real cookies
+ *               or site data. It is not a Chrome profile and does not use an
+ *               incognito window.
+ *   - normal:   a logical container in a normal window. A Chrome tab group marks its
+ *               tabs, and it shares Chrome's default cookie store. Whether it is
+ *               cleaned up depends on the "auto clean" toggle.
  *
- * 自定义容器的新窗口创建失败时，createSession 会退回 normal，保证功能不中断。
+ * If creating the new window for a custom container fails, createSession falls back
+ * to normal so the feature keeps working.
  */
 import { KEYS } from './store.js';
 import {
@@ -30,9 +34,10 @@ function uid() {
 }
 
 /**
- * 页面 shim 的隔离 token 不能直接等于容器 id：容器 id 可能出现在 UI/日志里，
- * 而 URL fragment 里的 token 会被页面看到。随机 token 让普通页即使伪造
- * `#__crisplogin__...` 也无法命中真实自定义容器。
+ * The isolation token for the page shim must not equal the container id: a
+ * container id can appear in the UI or logs, while the token in the URL
+ * fragment is visible to the page. A random token means a normal page that
+ * forges `#__crisplogin__...` cannot hit a real custom container.
  */
 function isolationToken() {
   try {
@@ -54,13 +59,16 @@ function normalizeGroups(input) {
 }
 
 /**
- * 快照指针：domain -> snapshotId。
+ * Snapshot pointers: domain -> snapshotId.
  *
- * 两个指针说的不是一件事，别合并：
- *   - active     ：**现在**这个容器在该域上用着哪条快照（登出/抹除就清掉）
- *   - lastProfile：**上次**用过的哪条（登出后仍留着，供「自动快照」接回来）
- * 快照从属于容器，所以两个指针都按容器记 —— 域级字段记的是"大家共用哪条"，
- * 那正是这版要去掉的共享逻辑。
+ * The two pointers mean different things and must not be merged:
+ *   - active      : the snapshot this container uses on the domain right now
+ *                   (cleared on sign out or wipe)
+ *   - lastProfile : the snapshot used last (kept after sign out, so auto
+ *                   snapshot can pick it up again)
+ * Snapshots belong to containers, so both pointers are stored per container.
+ * A domain-level field would mean "shared by everyone", which is the sharing
+ * logic this version removes.
  */
 function normalizePointers(input) {
   const out = {};
@@ -98,16 +106,18 @@ export function normalizeSession(raw = {}) {
     copiedFrom: raw.copiedFrom || '',
     isolationToken: String(raw.isolationToken || '').replace(/[^a-z0-9]/gi, ''),
     /**
-     * UA 预设 id（'' = 不修改）。存在**容器**上而不是快照上：
-     * 它描述的是"这个容器的浏览器长什么样"，切号（换快照）不该顺手把它换掉。
+     * UA preset id ('' = no change). Stored on the container, not on the
+     * snapshot: it describes what the browser of this container looks like,
+     * and switching accounts (snapshots) must not change it.
      */
     ua: normalizeUaId(raw.ua),
     /**
-     * 代理库里的条目 id（'' = 直连 / 不接管）。
+     * Entry id in the proxy library ('' = direct, not controlled).
      *
-     * 代理和 UA 一样是**容器级**设置，但理由不同：UA 说的是"这台浏览器长什么样"，
-     * 代理说的是"这个容器从哪儿出去"。两者都不该跟着快照走 —— 切号换的是登录态，
-     * 不是出口。
+     * Like UA, the proxy is a container-level setting, for a different
+     * reason: UA says what this browser looks like, the proxy says where this
+     * container goes out from. Neither should follow a snapshot. Switching
+     * accounts changes the login state, not the egress.
      */
     proxyId: String(raw.proxyId || '').slice(0, 40),
     createdAt: Number(raw.createdAt) || Date.now(),
@@ -117,11 +127,13 @@ export function normalizeSession(raw = {}) {
 
 export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
   /**
-   * `locale` 可以是一段语言代码，也可以是一个函数。
+   * `locale` may be a language code or a function.
    *
-   * 后台传的是函数：界面语言随时能改（`currentLang()`），而默认名字应该跟着
-   * **那一刻**的语言走 —— 启动时是英文、用户切到日语之后再建容器，
-   * 新容器不该还叫「Container 2」。
+   * The background passes a function: the UI language can change at any time
+   * (currentLang()), and default names should follow the language at that
+   * moment. If the app starts in English and the user switches to Japanese
+   * before creating a container, the new container should not still be
+   * called "Container 2".
    */
   const lang = () => (typeof locale === 'function' ? locale() : locale);
   let cache = null;
@@ -163,13 +175,15 @@ export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
     }
 
     /*
-     * 默认容器的名字是**自动生成**的，所以它跟界面语言走：
-     * 老版本叫「普通会话」/「会话0」，现在是「容器0」；换了语言（设置里能换）
-     * 就是 Container 0 / コンテナ0。只认这些自动生成过的值 ——
-     * 用户自己起过名字的不动（isAutoNormalName 的边界）。
+     * The default container name is generated, so it follows the UI language:
+     * older versions used other names, now it is "容器0" in Chinese and
+     * Container 0 / コンテナ0 elsewhere. Only names that were auto-generated
+     * are touched; a name the user chose stays (the boundary of
+     * isAutoNormalName).
      *
-     * `normal.name !== want` 这一层不能省：`ensure()` 每次读会话都会跑，
-     * 命中但不比对就会把 changed 一直置真，等于每读一次就写一次盘。
+     * The `normal.name !== want` check cannot be dropped: ensure() runs on
+     * every session read, and without the comparison changed would stay true
+     * and every read would write to storage.
      */
     const normal = list.find((s) => s.id === NORMAL_SESSION_ID);
     if (normal && isAutoNormalName(normal.name)) {
@@ -180,8 +194,9 @@ export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
       }
     }
 
-    // 老版本没有随机 token；补上并落盘，否则 Service Worker 重启后
-    // 命名空间会漂移，页面存储找不到。
+    // Older versions have no random token. Add one and persist it, otherwise
+    // the namespace drifts after a service worker restart and page storage
+    // cannot be found.
     for (const s of list) {
       if (s.mode === 'isolated' && !s.isolationToken) {
         s.isolationToken = isolationToken();
@@ -244,8 +259,9 @@ export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
       startUrls,
       copiedFrom,
       isolationToken: mode === 'isolated' ? isolationToken() : '',
-      // 挑一个"当前用得最少"的颜色，而不是按 id 哈希：撞色的代价是
-      // 两个容器在徽标和标签组上长得一模一样，而颜色正是用来区分它们的。
+      // Pick the least used color instead of hashing the id: a collision
+      // makes two containers look identical in the badge and the tab group,
+      // and color is what tells them apart.
       color: nextColor(list.map((s) => s.color)),
       createdAt: now,
       updatedAt: now,
@@ -272,12 +288,13 @@ export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
         : [];
     }
     /*
-     * 颜色只收 Chrome 认识的那 8 个名字。
+     * Only accept the 8 color names Chrome knows.
      *
-     * 不收的话，界面传上来一个别的值会一路存进库里，然后在
-     * `chrome.tabGroups.update` 那里抛错 —— 表现是"改了色，标签组没变"，
-     * 而错误发生在另一处、另一个时机，很难联想到是这里放进去的。
-     * 传空值 = 不改（和密码框同一条规矩：空表示沿用）。
+     * Otherwise another value from the UI is stored and later throws in
+     * `chrome.tabGroups.update`, showing up as "the color changed but the tab
+     * group did not". The error happens elsewhere and later, so it is hard to
+     * trace back here. An empty value means no change, same rule as the
+     * password field.
      */
     if (patch.color !== undefined && patch.color !== '') {
       if (!isGroupColor(patch.color)) throw new Error(t('err.badColor'));
@@ -293,14 +310,17 @@ export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
   }
 
   /**
-   * 批量并入容器记录 —— 只给「加密备份恢复」用。
+   * Merge container records in bulk. Used only by encrypted backup restore.
    *
-   * 三条规矩：
-   *   · **同 id 的跳过**：备份里那一条可能是这台机器上同一个容器的旧样子，
-   *     覆盖它等于把用户此刻的标签页归属、颜色、出口全冲掉；
-   *   · **窗口 / 标签组一律清零**：那是上一台浏览器里的窗口 id，在这里指向别的东西
-   *     （或者根本不存在），留着只会让"已打开"显示成假的；
-   *   · **默认容器不并**：它永远存在，且由本机 `ensure()` 负责起名。
+   * Three rules:
+   *   - Skip an id that already exists: the backup copy may be an older
+   *     state of a container on this machine, and overwriting it would drop
+   *     the current tab ownership, color and egress;
+   *   - Clear window and tab group ids: they belong to a window on another
+   *     browser and point at something else here (or nothing), which would
+   *     make "open" show as true when it is not;
+   *   - Never merge the default container: it always exists and is named by
+   *     ensure() on this machine.
    */
   async function merge(rows) {
     const list = await ensure();
@@ -316,8 +336,9 @@ export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
           default: false,
           windowId: 0,
           groups: {},
-          // 随机 token 跟着记录走：页面存储命名空间是按它算的，
-          // 换了 token 等于把那个容器里的 localStorage 全弄丢。
+          // The random token travels with the record: the page storage
+          // namespace is derived from it, and changing it loses all
+          // localStorage of that container.
           isolationToken: row.isolationToken || (row.mode === 'isolated' ? isolationToken() : ''),
         })
       );
@@ -397,14 +418,16 @@ export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
   }
 
   /**
-   * 「这个容器在这个域上别再自动加载快照」。
+   * "Stop auto-loading a snapshot for this container on this domain."
    *
-   * 用户手动登出（或换号、手动清除）之后，本次容器生命周期内不该再被
-   * 自动快照 / 自动切号把登录态灌回来 —— 那是跟用户对着干。等他哪天自己
-   * 点了一条快照（setActiveSnapshot），这条禁令自动解除。
+   * After the user signs out (or switches account, or clears manually), auto
+   * snapshot and auto switch must not write the session back during this
+   * container lifetime. That would work against the user. As soon as the user
+   * picks a snapshot again (setActiveSnapshot), the ban is lifted.
    *
-   * 记在容器记录上而不是内存里：MV3 的 Service Worker 随时会被回收，
-   * 放内存等于"过一会儿又自动登录了"。
+   * Stored on the container record, not in memory: the MV3 service worker is
+   * reclaimed at any time, and in-memory state would mean "logged in again a
+   * moment later".
    */
   async function setNoAutoLoad(sessionId, domain, on) {
     const list = await ensure();
@@ -433,13 +456,15 @@ export function createSessions(chrome, store, { locale = 'zh-CN' } = {}) {
   }
 
   /**
-   * 清掉"不算数"的指针。
+   * Remove pointers that no longer count.
    *
-   * `keep(session, domain, id)` 说这条指针还有没有效 —— 由调用方判断（例如
-   * "这条快照还在、而且属于这个容器"）。返回清掉的条数。
+   * `keep(session, domain, id)` tells whether a pointer is still valid; the
+   * caller decides (for example "the snapshot exists and belongs to this
+   * container"). Returns the number of removed pointers.
    *
-   * 用在升级迁移上：老版本的自定义容器把当时"共享的快照"记进了自己的 active，
-   * 快照归到某个容器名下之后，这些指针就指向了别人的快照。
+   * Used by the upgrade migration: custom containers in older versions
+   * recorded a "shared snapshot" in their active field. Once snapshots belong
+   * to a container, those pointers refer to another container's snapshot.
    */
   async function prunePointers(keep) {
     const list = await ensure();

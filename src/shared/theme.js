@@ -1,18 +1,20 @@
 /**
- * 主题落地 —— 三个页面（popup / 侧边栏 / 设置页）在 <head> 里同步载入。
+ * Theme application, loaded synchronously in <head> by all three pages (popup / side
+ * panel / options page).
  *
- * 为什么不用 ES module：module 是 defer 的，会等到文档解析完才执行，
- * 那时候第一帧已经画出来了 —— 深色主题会先闪一下白。
- * 这个文件必须是普通脚本、放在 head 里、同步跑完。
+ * Why not an ES module: modules are deferred and run after the document is parsed,
+ * by which time the first frame is already painted, so the dark theme flashes white
+ * first. This file must be a classic script in head and run synchronously.
  *
- * 为什么还要 localStorage：`chrome.storage.local` 只有异步接口。
- * 首屏那一下必须同步拿到值，所以设置里存一份（source of truth），
- * localStorage 里存一份镜像（只为了首屏）。两边由 SET_SETTINGS 写入时对齐：
- * 设置页改主题 → 写设置 → 本文件收到 storage.onChanged → 更新镜像并重绘。
+ * Why localStorage as well: `chrome.storage.local` only has an async interface. The
+ * first paint must have the value synchronously, so one copy lives in settings (the
+ * source of truth) and one mirror lives in localStorage (for first paint only). Both
+ * are kept in sync when SET_SETTINGS writes: changing the theme in options writes
+ * settings, this file receives storage.onChanged, updates the mirror and repaints.
  *
- * 主题三档：auto（跟随系统）/ light / dark。落到 <html> 上的属性：
- *   data-theme      = light | dark   —— CSS 只认这个
- *   data-theme-mode = auto | light | dark —— 设置页要回显"选了哪一档"
+ * Three theme modes: auto (follow system) / light / dark. Attributes on <html>:
+ *   data-theme      = light | dark   (the only one CSS reads)
+ *   data-theme-mode = auto | light | dark (lets options show which mode is selected)
  */
 (function () {
   var KEY = 'crisp:theme';

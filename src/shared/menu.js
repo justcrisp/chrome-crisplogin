@@ -1,40 +1,48 @@
 /**
- * 锚定在按钮旁边的小菜单 —— popup 与侧边栏共用。
+ * Small menu anchored next to a button, shared by popup and side panel.
  *
- * 为什么不用 `confirm()` / `prompt()`：popup 是一个独立窗口，原生对话框一弹出来
- * popup 就失焦关掉了，回调永远回不来（`editor` 浮层也是同一个原因才自己画的）。
- * 为什么不用 `<select>`：选项要能各自是"一句话"（往哪个容器、带不带状态），
- * 还要能单独禁用；原生 select 只画一行字，说不清。
+ * Why not `confirm()` / `prompt()`: the popup is a separate window, and a native
+ * dialog makes it lose focus and close, so the callback never comes back (the
+ * `editor` overlay is drawn by hand for the same reason).
+ * Why not `<select>`: options need to be full sentences (which container, with or
+ * without state) and individually disabled; a native select draws one line of text
+ * and cannot say that.
  *
- * 用法：
+ * Usage:
  *   const value = await openMenu(btn, {
  *     items: [
- *       // icon 走 icons.js 里的名字，画在文字左边（不传就不留空位）
- *       { value: 'open', label: '打开当前页', icon: 'open' },
- *       // 一行文案也可以拆段：变量（站点名 / 号的名字）单独一档颜色
- *       { value: 'site', label: ['在 ', { text: 'site.test', muted: true }, ' 打开 ', { text: '工作号', muted: true }] },
- *       { value: 'cancel', label: '取消' },
+ *       // icon uses a name from icons.js and is drawn left of the label (omitting it leaves no gap)
+ *       { value: 'open', label: 'Open current page', icon: 'open' },
+ *       // A label can be split into segments: variables (site name / account name) get their own muted colour
+ *       { value: 'site', label: ['Open ', { text: 'site.test', muted: true }, ' with ', { text: 'Work account', muted: true }] },
+ *       { value: 'cancel', label: 'Cancel' },
  *     ],
  *   });
- *   // 点了外面 / 按了 Esc / 点了「取消」→ null。禁用项点不动，也不会被聚焦。
+ *   // Clicking outside, pressing Esc or choosing "Cancel" returns null. Disabled items cannot be clicked or focused.
  *
- * 四个可选装饰，都别默认加上：
- *   - `icon`：项左侧的 14px 线性图标（见 icons.js）；
- *   - `swatch`：项左侧的色块（色值字符串），和 `icon` 抢同一列、二选一。
- *     改颜色时用 —— 那一列的图形就是颜色本身，再配图标是噪音；
- *   - `title`：画在顶上的一行小标题；
- *   - `hint`：选项下面的一行小字；
- *   - `submenu`：右端画一个「›」，表示点下去还有一层。**只在这一项真的会
- *     再弹一层菜单时才给** —— 标了却没有下一层，比不标更让人困惑。
- * 选项文案自己说得清时，标题就是把同一句话再说一遍，小字则是把一眼能读完的
- * 东西拆成两行。读屏要的名字用 `ariaLabel` 单独给，不必为此画一个标题出来。
+ * Optional decorations, none on by default:
+ *   - `icon`: a 14px line icon on the left of the item (see icons.js);
+ *   - `swatch`: a colour block on the left (colour value string). It shares the
+ *     same column as `icon`, so use one or the other. Use it when changing a colour:
+ *     the shape in that column is the colour itself, and an icon next to it is noise;
+ *   - `title`: a small heading drawn at the top;
+ *   - `hint`: a small line under the item label;
+ *   - `submenu`: draws a "›" on the right, meaning there is another layer. **Only
+ *     add it when the item really opens another menu**; marking one with no next
+ *     layer is more confusing than leaving it unmarked.
+ * When the label says it clearly, a title just repeats the same sentence, and a hint
+ * splits one glanceable line into two. Screen readers get their name from
+ * `ariaLabel`; there is no need to draw a heading for that.
  *
- * 菜单开着的时候，Esc **只关菜单**：这一下不再往页面传，否则背后的「快照视图」
- * 或登录菜单会跟着一起关（用户按一下，界面退了两层）。
+ * While the menu is open, Esc **only closes the menu**: the key does not reach the
+ * page, otherwise the snapshot view or login menu behind it would close too (one
+ * key press, two layers gone).
  *
- * 两处"它在哪儿"的提示，一起用：
- *   - 遮罩把底下的界面压暗一点（不是全黑，也不是模态）—— 菜单自己就浮出来了；
- *   - 菜单边缘那颗尾巴指向弹它的那个按钮。菜单可能翻到锚点上方，尾巴跟着换边。
+ * Two "where is it" cues work together:
+ *   - the overlay dims the UI behind it slightly (not black, not modal), which makes
+ *     the menu stand out;
+ *   - a small tail on the menu edge points at the button that opened it. The menu
+ *     may flip above the anchor, and the tail follows.
  */
 import { icon, proTag } from './icons.js';
 

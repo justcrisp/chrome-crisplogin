@@ -1,8 +1,8 @@
 /**
- * MV3 service worker 入口。
+ * MV3 service worker entry point.
  *
- * 这里刻意只做一件事：把 chrome 注入给 createApp。
- * 所有逻辑都在 app.js 里，因此可以被 Node 用假 chrome 直接载入测试。
+ * It deliberately does one thing only: inject chrome into createApp. All logic
+ * lives in app.js, so Node can load it with a fake chrome and test it directly.
  */
 import { createApp } from './app.js';
 

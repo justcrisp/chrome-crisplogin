@@ -1,22 +1,25 @@
 /**
- * Clash 配置（YAML）里能拿来当出口的东西。
+ * What a Clash config (YAML) can offer as an egress.
  *
- * 为什么需要它：Clash / Clash Verge / Mihomo 的订阅是一份 YAML 文件，用户手上
- * 最常见的"代理来源"就是这个，而不是一条 `host:port`。但 Chrome 的 `chrome.proxy`
- * 只会说 HTTP / HTTPS / SOCKS4 / SOCKS5 —— **不会说 Shadowsocks / VMess / Trojan /
- * VLESS / Hysteria**。所以这里只做两件事：
+ * Why it exists: Clash / Clash Verge / Mihomo subscriptions are a YAML file, and
+ * that is the most common "proxy source" users have, not a `host:port`. But Chrome's
+ * `chrome.proxy` only speaks HTTP / HTTPS / SOCKS4 / SOCKS5. It does not speak
+ * Shadowsocks / VMess / Trojan / VLESS / Hysteria. So this does two things:
  *
- *   1. 把配置里 **Chrome 真的拨得动** 的入口挑出来：
- *      - `proxies` 里 `type` 为 http / https / socks5 / socks4 的节点；
- *      - `mixed-port` / `port` / `socks-port` 指向的本机端口（Clash 内核在跑时，
- *        这个端口就是它的入口 —— 这是绝大多数人真正想要的那一条）。
- *   2. 其余节点照样列出来，但标成"用不了"并说明原因。悄悄丢掉，用户会以为
- *      文件没读进来；假装能用，则是更糟的谎言：选完、保存、IP 没变。
+ *   1. Pick out the entries Chrome can actually dial:
+ *      - nodes in `proxies` whose `type` is http / https / socks5 / socks4;
+ *      - the local port from `mixed-port` / `port` / `socks-port` (when the Clash
+ *        core is running, this port is its entry point, which is what most people
+ *        actually want).
+ *   2. List the remaining nodes too, but marked "unusable" with the reason. Dropping
+ *      them silently makes users think the file was not read; pretending they work
+ *      is a worse lie: pick one, save, and the IP has not changed.
  *
- * 解析只覆盖 Clash 配置里用到的那一小撮 YAML：顶层标量 + `proxies` 列表
- * （块式 `- name: x` 和行内式 `- {name: x, type: ss}`）。`rules` 有几千行、
- * `proxy-groups` 也常上百行 —— 一进来就整段跳过，否则拿正则扫全文会把
- * 规则里的 `- DOMAIN-SUFFIX,x,PROXY` 当成节点读进来。
+ * The parser covers only the small subset of YAML used in Clash configs: top-level
+ * scalars plus the `proxies` list (block style `- name: x` and inline style
+ * `- {name: x, type: ss}`). `rules` has thousands of lines and `proxy-groups` often
+ * hundreds, so those sections are skipped as a whole. Otherwise a regex over the
+ * whole file would read rule lines like `- DOMAIN-SUFFIX,x,PROXY` as nodes.
  */
 
 import { t } from './i18n.js';

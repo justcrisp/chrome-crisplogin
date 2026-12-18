@@ -1,19 +1,24 @@
 /**
- * 「这个容器里有哪些站点」—— popup 与侧边栏共用。
+ * "Which sites are in this container", shared by popup and side panel.
  *
- * 解决的问题：容器列表只说明"有这么一个容器"，但容器里到底装了哪些号、
- * 分别在哪几个站上，只能一个一个站切过去看。这个菜单把它摊开：
- * 一行 = 一个站上的一个号，点一下就在这个容器里把它开出来。
+ * The problem: the container list says a container exists, but which accounts are in
+ * it and on which sites can only be found by switching through sites one at a time.
+ * This menu lays it out: one row is one account on one site, and clicking it opens
+ * that account in this container.
  *
- * 两件事必须做对：
- *   1. **点的是哪一行，就灌哪一条快照。** 同一个站存了两个号时，两行的网址
- *      一模一样，差别全在快照 id 上 —— 行里不带 id，点哪行都一样，
- *      等于把"选号"变成了"随机选"。
- *   2. **已经生效的号不再重灌。** 灌快照要抹掉容器里这个站的现状再写回去，
- *      代价是页面重载；用户只是想"打开这一页"时不该付这个代价。
- *      这件事由后台的 `openSiteInSession` 判断（靠收据），这里不重复判断。
+ * Two things must be right:
+ *   1. **Click the row, load that snapshot.** When a site has two accounts, both rows
+ *      have the same URL and differ only in snapshot id. Without an id in the row,
+ *      every row would do the same thing, turning "choose an account" into "pick a
+ *      random one".
+ *   2. **Do not reload an account that is already active.** Loading a snapshot wipes
+ *      the container's current state for the site and writes it back, at the cost of
+ *      a page reload. A user who only wants to "open this page" should not pay that
+ *      cost. The background's `openSiteInSession` decides this (using a receipt);
+ *      this module does not duplicate the check.
  *
- * 只负责"问"和"发消息"，toast 和刷新留给页面自己 —— 两个页面的按钮形态不同。
+ * It only asks and sends messages. Toasts and refreshes belong to each page, because
+ * the buttons differ between the two pages.
  */
 import { send } from './rpc.js';
 import { openMenu } from './menu.js';

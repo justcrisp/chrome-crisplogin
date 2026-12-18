@@ -1,11 +1,12 @@
 /**
- * 快照加密：PBKDF2-SHA256 派生 + AES-256-GCM 加密。
+ * Snapshot encryption: PBKDF2-SHA256 derivation plus AES-256-GCM.
  *
- * 为什么快照要加密？
- *   一个"账号快照"里装的是完整的容器 cookie —— 拿到它等于拿到账号。
- *   明文躺在 chrome.storage.local 里，等于把密码写在便签上。
- *   设了口令之后，落盘的只有密文；解出来的密钥只放在 chrome.storage.session
- *   （纯内存，浏览器关闭即消失）。
+ * Why encrypt snapshots?
+ *   An account snapshot holds the container's full cookies. Whoever has it has the
+ *   account. Leaving it in plaintext in chrome.storage.local is like writing your
+ *   password on a sticky note. Once a passphrase is set, only ciphertext reaches
+ *   disk; the derived key lives only in chrome.storage.session (memory only, gone
+ *   when the browser closes).
  */
 
 const PBKDF2_ITERATIONS = 250000;

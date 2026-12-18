@@ -1,22 +1,26 @@
 /**
- * 代理条目（popup / 侧边栏 / 设置页 / 后台共用）。
+ * Proxy entries (shared by popup / side panel / options page / background).
  *
- * 这里只放**纯函数**：解析、规范化、换算成 chrome.proxy 要的配置形状。
- * 真正调用 `chrome.proxy` 的地方在 `src/background/proxy.js`。
+ * Only **pure functions** live here: parsing, normalising and converting to the
+ * config shape chrome.proxy expects. The actual `chrome.proxy` calls are in
+ * `src/background/proxy.js`.
  *
- * 三条必须说清楚的事实，界面文案和 README 都按这个口径写：
+ * Facts that must be stated clearly, with UI copy and the README following the same
+ * wording:
  *
- * 1. Chrome 的代理设置是**整个 profile 一份**，PAC 也拿不到 tabId ——
- *    没有"每个标签页一份代理"的原生能力。所以代理挂在**容器**上，
- *    由"谁是活动标签页"决定此刻生效的是哪一条（见 app.js 的 syncProxyForActiveTab）。
- * 2. 账号密码不进代理配置：`fixed_servers` 里没有凭据字段，认证走
- *    `webRequest.onAuthRequired`。所以改密码不需要重写代理设置（proxyKey 里不含凭据）。
- * 3. SOCKS4 / SOCKS5 的账号密码 Chrome 不支持，填了也不会在握手时被使用。
- *    只有 http / https 代理的认证会被应答。
- * 4. 一条代理可以是**一个固定出口**（host:port），也可以是一段 **PAC 脚本**
- *    （`mode: 'pac_script'`）。PAC 的脚本要么给 Chrome 一个链接让它自己取，
- *    要么把文本直接塞进去（`pacScript.data`）—— 本地文件走后者。
- *    PAC 模式下 `bypassList` 不起作用：走哪条路由由脚本自己决定。
+ * 1. Chrome's proxy setting is **one per profile**, and PAC gets no tabId. There is
+ *    no native "one proxy per tab". So proxies attach to **containers**, and which
+ *    one is active depends on the active tab (see syncProxyForActiveTab in app.js).
+ * 2. Credentials do not go into the proxy config: `fixed_servers` has no credential
+ *    field, and authentication goes through `webRequest.onAuthRequired`. Changing a
+ *    password therefore does not require rewriting the proxy settings (proxyKey
+ *    contains no credentials).
+ * 3. Chrome does not support SOCKS4 / SOCKS5 credentials; if entered, they are not
+ *    used in the handshake. Only http / https proxy authentication is answered.
+ * 4. A proxy can be **a fixed egress** (host:port) or **a PAC script**
+ *    (`mode: 'pac_script'`). A PAC script either gives Chrome a URL to fetch or is
+ *    embedded as text (`pacScript.data`); local files use the latter. In PAC mode
+ *    `bypassList` has no effect: the script decides routing.
  */
 
 import { t } from './i18n.js';

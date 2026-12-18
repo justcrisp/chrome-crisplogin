@@ -441,6 +441,6 @@ test('设置页只读当前版本：不许把整条时间线铺进去', () => {
 test('扩展与官网的分工写在了文件头（改之前先读到）', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src', 'shared', 'changelog.js'), 'utf8');
   const head = src.slice(0, src.indexOf('export const CHANGELOG'));
-  assert.match(head, /只讲\*\*当前这一版\*\*/, '文件头要写清扩展只讲当前版本');
-  assert.match(head, /按时间线追加/, '文件头要写清官网是时间线');
+  assert.match(head, /only the current release/, '文件头要写清扩展只讲当前版本');
+  assert.match(head, /appends to the timeline/, '文件头要写清官网是时间线');
 });

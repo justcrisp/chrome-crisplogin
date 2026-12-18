@@ -1,12 +1,13 @@
 /**
- * 账号身份识别 —— 纯函数，只做启发式猜测。
+ * Account identity detection. Pure functions, heuristic guesses only.
  *
- * 为什么需要它：快照列表里如果只有"快照 1 / 快照 2"，切号就等于闭着眼睛点。
- * 我们希望显示成 "alice@example.com"。
+ * Why it exists: if the snapshot list only shows "Snapshot 1 / Snapshot 2",
+ * switching accounts is a blind click. We want to show "alice@example.com".
  *
- * 为什么不保证准：浏览器不提供"当前登录用户"的接口。只能从 localStorage 里
- * 找长得像邮箱/昵称的值。找不到就退回用户起的名字 —— 猜错比不显示更糟，
- * 所以这里宁可返回空。
+ * Why it is not guaranteed accurate: browsers expose no API for the current signed-in
+ * user. We can only look in localStorage for values that look like an email or a
+ * nickname. If none is found we fall back to the name the user chose. A wrong guess
+ * is worse than showing nothing, so this returns empty rather than guess.
  */
 import { t } from '../shared/i18n.js';
 

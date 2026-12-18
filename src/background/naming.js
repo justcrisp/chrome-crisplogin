@@ -1,17 +1,21 @@
 /**
- * 命名 / 徽标 —— 纯函数，便于单测。
+ * Naming and badges. Pure functions so they are easy to unit test.
  *
- * 默认名字跟着**扩展自己的界面语言**走（不再是"中文 / 英文"二选一）：
+ * Default names follow the extension's own UI language (no longer a choice between
+ * Chinese and English):
  *   zh-CN → 快照 1 / 容器 1 / 容器0
  *   ja    → スナップショット 1 / コンテナ 1 / コンテナ0
- * 用户改过名字之后，名字就是名字，不再参与编号推导。
+ * Once the user renames something, the name is just a name and no longer takes part
+ * in number derivation.
  *
- * 为什么叫「容器」而不是「会话」：它装的是"一个身份在一个站点上的一整套登录态"，
- * 而不是一段有时长的会话。叫「会话」会被读成 cookie 会话 / 登录会话，
- * 和它实际承担的"可命名、可切换、可独立清理的工作容器"对不上。
+ * Why "container" rather than "session": it holds a complete signed-in state for
+ * one identity on one site, not a session with a duration. Calling it a session
+ * reads as a cookie session or login session, which does not match what it really
+ * is: a named work container that can be switched and cleaned up independently.
  *
- * 默认容器叫「容器0」而不是「默认容器」：标题行已经写着名字，
- * 副标题里再标一次「默认」是重复的 —— "默认"只用来说明它用真实 cookie。
+ * Why the default container is "Container 0" rather than "Default container": the
+ * title row already shows the name, and repeating "default" in the subtitle is
+ * redundant. "Default" is only there to say that it uses real cookies.
  */
 import { tAll, tIn } from '../shared/i18n.js';
 

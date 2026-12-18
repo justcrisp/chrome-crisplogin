@@ -1,16 +1,19 @@
 /**
- * 自定义容器的虚拟隔离层。
+ * Virtual isolation layer for custom containers.
  *
- * 目标：自定义容器不再和默认容器共用一个真实 cookie jar。
- * 做法（MV3 下能做到的标准组合）：
- *   1. declarativeNetRequest 按 tabId 注入/移除 Cookie 请求头；
- *   2. declarativeNetRequest 按 tabId 移除 Set-Cookie 响应头，真实 jar 不落自定义容器的 cookie；
- *   3. webRequest.onHeadersReceived 只观察响应头，把 Set-Cookie 收进扩展的虚拟 jar；
- *   4. 内容脚本在 MAIN world 里给 localStorage / sessionStorage / IndexedDB /
- *      document.cookie 做按容器命名空间（见 src/content/storage-shim.js）。
+ * Goal: custom containers no longer share one real cookie jar with the default
+ * container. The approach (the standard combination available under MV3):
+ *   1. declarativeNetRequest injects and removes the Cookie request header per tabId;
+ *   2. declarativeNetRequest strips Set-Cookie response headers per tabId so the real
+ *      jar never stores cookies from a custom container;
+ *   3. webRequest.onHeadersReceived only observes response headers and collects
+ *      Set-Cookie into the extension's virtual jar;
+ *   4. content scripts, in the MAIN world, namespace localStorage / sessionStorage /
+ *      IndexedDB / document.cookie per container (see src/content/storage-shim.js).
  *
- * 这不是 Chrome 原生 profile 级隔离。DNR 只对网络层生效；DOM 存储必须靠页面里的
- * shim。Service Worker、SharedWorker、部分 CacheStorage 路径仍有边界，README 里写清楚。
+ * This is not Chrome's native profile-level isolation. DNR only affects the network
+ * layer; DOM storage depends on the in-page shim. Service Workers, SharedWorkers
+ * and some CacheStorage paths still have edges; the README spells them out.
  */
 import { KEYS } from './store.js';
 import { hostMatches, hostOf, originOf } from './policy.js';
@@ -132,8 +135,8 @@ function sameSiteValue(v) {
 }
 
 /**
- * 解析一条 Set-Cookie。必须能处理 Expires 里的逗号，所以只在第一个分号前拆
- * name=value，后面的属性逐段解析。
+ * Parse one Set-Cookie header. Expires contains a comma, so split name=value
+ * only up to the first semicolon, then parse the attributes one by one.
  */
 export function parseSetCookie(header, requestUrl) {
   const raw = String(header || '').trim();
@@ -438,8 +441,9 @@ export function createIsolation({
       }
     }
 
-    // domain cookie：只发给该域及子域，并且把父域 domain cookie 一起带上，
-    // 用更长的域优先级更高来覆盖父域规则。
+    // A domain cookie is sent to the domain and its subdomains. Include the
+    // parent domain cookies too and let the longer domain win, so a specific
+    // rule overrides a parent rule.
     for (const domain of domains) {
       const all = cookies.filter((c) => !cookieHostOnly(c) && cookieMatchesHost(c, domain));
       const secure = cookieHeaderFor(all);
@@ -484,12 +488,13 @@ export function createIsolation({
     const usedTabs = new Set();
 
     /*
-     * UA 覆盖排在最前面：它只受 MAX_RULES 的截断影响，而 cookie 规则是按
-     * 容器里的 cookie 数长出来的，可能几百条。UA 是用户显式设置的，
-     * 被挤掉的话界面上选了却"看起来没生效"。
+     * UA rules come first: they are only affected by the MAX_RULES cutoff,
+     * while cookie rules grow with the number of cookies in a container and
+     * can reach several hundred. A UA is set explicitly by the user, and if
+     * its rule is pushed out the UI selection looks like it has no effect.
      *
-     * 同一个 UA 的标签页合并成一条规则（condition.tabIds 收数组），
-     * 不必一个 tab 一条。
+     * Tabs with the same UA share one rule (condition.tabIds takes an array)
+     * instead of one rule per tab.
      */
     const uaByTab = new Map();
     for (const item of (listUaTabs ? await listUaTabs() : []) || []) {
@@ -501,9 +506,11 @@ export function createIsolation({
     }
     for (const [ua, group] of uaByTab) {
       /*
-       * Client Hints 必须跟着 UA 一起改。只改 user-agent 而留着真实的
-       * `sec-ch-ua-platform: "macOS"`，服务器拿两个头一比就知道"这句 Windows
-       * 是编的"。Safari / 微信身份则要**删掉**这三个头 —— 真 Safari 根本不发。
+       * Client Hints must change with the UA. Changing only user-agent while
+       * leaving the real `sec-ch-ua-platform: "macOS"` lets the server compare
+       * the two headers and see that the Windows claim is fake. Safari and
+       * WeChat profiles must delete all three headers, because real Safari
+       * never sends them.
        */
       const requestHeaders = [{ header: 'user-agent', operation: 'set', value: ua }];
       const hints = group.hints;
@@ -522,15 +529,19 @@ export function createIsolation({
     }
 
     /*
-     * 冻结：非活动容器的标签页整条断网。
+     * Freeze: cut network access for tabs of inactive containers.
      *
-     * 为什么需要：Chrome 的代理设置是全局一份。切到容器 2 之后，容器 1 的后台标签页
-     * 只要发起**新连接**（视频切片、轮询、API 调用），就会走容器 2 的出口 ——
-     * 两个本该分开的账号共用一个 IP。已经建立的连接切不走（Chrome 不切断正在传的
-     * socket），但空闲连接会被回收，所以"下一个请求"一定会串。
+     * Why this is needed: Chrome keeps one proxy setting for the whole profile.
+     * After switching to container 2, background tabs of container 1 open new
+     * connections (video segments, polling, API calls) through container 2's
+     * egress, so two accounts that should be separate share one IP. Open
+     * connections are not moved (Chrome does not cut a socket in flight), but
+     * idle connections are reclaimed, so the next request always leaks.
      *
-     * 阻断比 discard 温和：页面不卸载、状态不丢，只是请求直接失败（ERR_BLOCKED_BY_CLIENT）。
-     * 代价是页面会看到网络错误 —— 所以只在容器配了代理时启用（见 app.js 的 listBlockedTabs）。
+     * Blocking is gentler than discard: the page is not unloaded and state is
+     * kept, requests just fail with ERR_BLOCKED_BY_CLIENT. The cost is that
+     * pages see network errors, so this is enabled only when containers use
+     * proxies (see listBlockedTabs in app.js).
      */
     const blocked = ((listBlockedTabs ? await listBlockedTabs() : []) || [])
       .map((x) => Number(x))
@@ -610,10 +621,10 @@ export function createIsolation({
   }
 
   async function syncRules() {
-    // 只 await 一次是不够的：如果上一轮刚好跑完 while 判断、正要收尾，
-    // 我们这次把 rulesDirty 置起来时它已经不看这个标志了 —— promise 会直接
-    // resolve，而我们的变更压根没进规则（表现为"规则还是旧的"）。
-    // 所以等到真的不脏为止。
+    // Awaiting once is not enough: if the previous round had just finished the
+    // while check and was about to exit, it will not look at rulesDirty again
+    // when we set it, the promise resolves, and our change never reaches the
+    // rules (the rules stay stale). So wait until it is really not dirty.
     let guard = 0;
     do {
       await scheduleRules();

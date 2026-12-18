@@ -1,56 +1,74 @@
 /* ============================================================
-   更新日志 · 唯一数据源
+   Changelog · single source of truth
    ============================================================
 
-   **三处读者，一份数据，两种口径**：
-     · 升级弹窗          src/popup/popup.js        （只在版本变了时弹一次）
-     · 设置页「更新日志」 src/options/options.js
-       —— 这两处是**扩展内**：只讲**当前这一版**，而且只讲摘要（`DIGEST_MAX` 条），
-          完整时间线在官网，底下给一个出口（`links.js` 的 `changelogUrl()`）。
-          把整条时间线塞进设置页的后果是：用户要滚过五个版本才找到「我刚装的这版」。
-     · 官网更新日志页     source/scripts/build-web.mjs（构建期渲染成静态 HTML）
-       —— 官网是**按时间线追加**：每一版都在，条目全列，可深链、可被搜索引擎整句引用。
+   **Three readers, one dataset, two formats**:
+     · Upgrade popup       src/popup/popup.js        (shown once, only when the version changed)
+     · Options "Changelog" src/options/options.js
+       Both are inside the extension: they cover only the current release, and only
+       a digest (`DIGEST_MAX` entries). The full timeline lives on the website, with
+       a link at the bottom (`changelogUrl()` in links.js). Putting the whole timeline
+       in the options page means scrolling past five releases to find "the one I just
+       installed".
+     · Website changelog   source/scripts/build-web.mjs (rendered to static HTML at build time)
+       The website appends to the timeline: every release is there, all entries are
+       listed, deep links work, and search engines can quote full sentences.
 
-   为什么不做成 i18n 词条：词条表一行 51 段、加一个 key 要 51 门语言一起补齐，
-   而版本说明天然滞后（发版时才写、写完就冻结）。塞进词条表的结果是
-   「要么 51 门都缺，要么为了过测试硬翻 51 门」。这里按语言给，缺哪门回落英文。
-
-   ------------------------------------------------------------------
-   写一条之前先问一句：用户装上新版之后，手上的功能有没有不一样？
-   ------------------------------------------------------------------
-   没有，就不写。以下一律**不写**（test/changelog.test.mjs 有黑名单拦着）：
-
-     · 授权与订阅：授权码、激活、过期、吊销、设备绑定、订阅状态。
-       连「修复了某个授权问题」都不写 —— 那是渠道问题，不是产品变化。
-     · 商务规划：套餐划界、定价调整、渠道分销、经营目标。
-     · 营销动作：引导评价、商店文案与截图、品牌更名、推广活动。
-     · 内部工程：配置统一、构建脚本、重构、测试、埋点。
-     · 提交信息式废话：「修复一些问题」「若干优化」—— 等于没说，整条删掉。
-
-   一条合格的写法：**哪个功能 → 变成什么样 → 对用户有什么用**，一句话说完，
-   句子里带上功能本身的名字（空格键 / 影院模式 / 跨域 iframe / 截图 / 录屏…），
-   让用户搜得到，也让生成式引擎能整句引用。
-
-   名字要用界面上的**原文**（`src/shared/i18n-dict.js` 里查得到的那几个字），
-   不要自己换个说法 —— 用户是按界面上的字去搜的。写成「访问不留历史」而界面上
-   写的是「访问时不写入历史」，等于让这条记录搜不到。
-
-   一版超过 6 条就说明该汇总了：同一块功能的若干小改动合成一条讲清楚。
-   summary 讲「为什么值得升级」，条目讲「具体变了什么」，两处不重复同一件事。
+   Why not i18n entries: a dictionary row has 51 segments, and adding one key means
+   filling all 51 languages, while release notes are naturally late (written at
+   release time and frozen afterwards). In the dictionary they would be "missing in
+   all 51 languages, or force-translated into 51 languages just to pass tests". Here
+   notes are given per language, falling back to English when a language is missing.
 
    ------------------------------------------------------------------
-   版本策略
+   Before writing an entry, ask: after installing this version, is any feature
+   in the user's hands different?
    ------------------------------------------------------------------
-   · version 必须与 login.config.toml 的 [app].version **完全一致**（那是真源，
-     manifest.json / package.json 是它的镜像）。对不上的后果不是报错，而是
-     「装上新版什么都不弹」—— 所以 test/changelog.test.mjs 拿配置来钉。
-   · 只有非功能变化的版本（品牌更名、商店文案）整条不列，时间线直接跳过。
-   · 存在过但从未对外发布的版本号不列 —— 写进去就会出现
-     「新版本号之后又出了旧版本号」的倒挂（本项目 4.x 那一串就是这种）。
-   · 发布新版本时：在最前面加一条 + 写 summary，这是发版清单的一部分。
+   If not, do not write it. The following are never written (test/changelog.test.mjs
+   enforces a blocklist):
+
+     · Licensing and subscriptions: licence codes, activation, expiry, revocation,
+       device binding, subscription state. Not even "fixed a licensing issue", which
+       is a channel problem, not a product change.
+     · Business planning: plan boundaries, pricing changes, channel distribution,
+       business targets.
+     · Marketing: review prompts, store copy and screenshots, brand renames,
+       promotional campaigns.
+     · Internal engineering: config unification, build scripts, refactors, tests,
+       analytics instrumentation.
+     · Commit-message filler: "fixed some issues", "various improvements". They say
+       nothing, so delete the entry.
+
+   A good entry: **which feature → what it became → what the user gets**, in one
+   sentence, including the feature's own name (spacebar / cinema mode / cross-origin
+   iframe / screenshot / screen recording…), so users can search for it and
+   generative engines can quote the sentence.
+
+   Use the exact wording from the UI (the characters found in
+   `src/shared/i18n-dict.js`), not a paraphrase. Users search for what they see on
+   screen. Writing "leaves no history" when the UI says "do not write to history while
+   visiting" makes the entry unfindable.
+
+   More than 6 entries for one release means it should be summarised: combine several
+   small changes to the same feature into one clear entry. summary says why upgrading
+   is worth it; entries say what specifically changed. Do not repeat the same thing in
+   both.
+
+   ------------------------------------------------------------------
+   Version policy
+   ------------------------------------------------------------------
+   · version must exactly match [app].version in login.config.toml (the source of
+     truth; manifest.json and package.json mirror it). A mismatch does not raise an
+     error; it means "installing the new version shows nothing", so
+     test/changelog.test.mjs pins it against the config.
+   · Releases with no functional change (brand rename, store copy) are not listed at
+     all; the timeline skips them.
+   · Version numbers that existed but were never released are not listed. Including
+     them produces an inversion where an older version follows a newer one (the 4.x
+     series in this project is like that).
+   · When releasing a new version: prepend one entry and write its summary. This is
+     part of the release checklist.
    ============================================================ */
-
-/** 回落的终点：任何一门语言缺译文都落到这里 */
 export const FALLBACK_LANG = 'en';
 
 /**

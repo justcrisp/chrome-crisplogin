@@ -1,10 +1,11 @@
 /**
- * 标签页层：找到某域的标签页、冻结、重新打开。
+ * Tab layer: find a domain's tabs, freeze them, reopen them.
  *
- * 为什么要"冻结"（先导航到 about:blank）？
- *   抹 cookie 的那一刻，页面里的 JS 还在跑。有心跳/埋点的站点会立刻把 cookie
- *   重新写回去（尤其是短周期的 token 刷新），于是"刚清完就又被写回来了"。
- *   先把标签页导航到 about:blank 把页面的 JS 上下文干掉，再清，才干净。
+ * Why freeze (navigate to about:blank first)?
+ *   When cookies are wiped, the page's JS is still running. Sites with heartbeats or
+ *   analytics write their cookies straight back (short-lived token refreshes in
+ *   particular), so you get "cleared and immediately rewritten". Navigating the tab
+ *   to about:blank first kills the page's JS context; wiping after that is clean.
  */
 import { hostMatches, hostOf } from './policy.js';
 

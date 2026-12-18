@@ -1,24 +1,31 @@
 /**
- * PRO 授权 —— 状态机 + 激活 / 取消激活 / 回源。
+ * PRO licensing: state machine plus activate, deactivate and server refresh.
  *
- * 与 keyword-masker（keym）同一条链路，只去掉离线码那一条：
+ * Same chain as keyword-masker (keym), minus the offline code path:
  *
- *   在线码（CLG-… / ICG-…）
+ *   Online code (CLG-… / ICG-…)
  *     POST {apiBase}{basePath}/api/verify → {ok, jwt, expiresAt, inGrace}
- *     令牌**必须本地用 ES256 公钥验签**，验过才落库；之后按心跳回源换新。
- *     吊销 / 解绑是「降级」，不是删用户的授权码（只有服务器说"没这个码"才删）。
+ *     The token must be verified locally with the ES256 public key before it is
+ *     stored. After that, heartbeats refresh it from the server.
+ *     Revocation and unbinding are a downgrade, not deletion of the user's licence
+ *     code (the code is deleted only when the server says it does not exist).
  *
- * 为什么验证放在 service worker、不放 popup：
- *   · popup 一关就没了，请求会被掐断；
- *   · 「谁能发这个请求」应该只有一个出口（见 lib/online-license.js 的注释）。
+ * Why verification lives in the service worker and not the popup:
+ *   · The popup disappears as soon as it closes, which cuts the request off.
+ *   · There should be exactly one place allowed to send this request (see the
+ *     comment in lib/online-license.js).
  *
- * ⚠ 三个「看起来能省、其实会出 bug」的地方：
- *   1. `state` 必须落 storage，不能只放内存 —— MV3 的 SW 几十秒就被回收，
- *      内存里的"已吊销"一被冲掉，界面就翻回 PRO。
- *   2. 回源必须节流。SW 是「每次唤醒都重新执行一遍顶层代码」，点图标 / 开 popup /
- *      切标签页都会唤醒它 —— 不节流就是对着授权服务器刷屏。
- *   3. 只有**一次成功的回源**能把降级状态升回 active。凭"本地令牌还能验过"就翻回去，
- *      会让一次 5xx 变成「降级 → 下次唤醒又复活」，吊销的生效时间取决于 SW 什么时候被回收。
+ * ⚠ Three places that look skippable but cause bugs:
+ *   1. `state` must be persisted to storage, not kept only in memory. An MV3
+ *      service worker is reclaimed after tens of seconds; once the in-memory
+ *      "revoked" flag is wiped, the UI flips back to PRO.
+ *   2. Server refreshes must be throttled. The service worker re-runs its top-level
+ *      code on every wake, and clicking the icon, opening the popup or switching
+ *      tabs all wake it. Without throttling it floods the licence server.
+ *   3. Only a successful server refresh can move a downgraded state back to active.
+ *      Flipping back just because "the local token still verifies" turns a single
+ *      5xx into "downgraded, then alive again on the next wake", which makes the
+ *      revocation delay depend on when the service worker happens to be reclaimed.
  */
 import { KEYS } from './store.js';
 import { LICENSE_CFG, configLooksInjected, onlineLicense } from '../shared/license.js';
