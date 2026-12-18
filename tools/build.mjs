@@ -31,8 +31,9 @@
  *   兼容旧写法：-e/--env、-t/--target；环境变量 CG_ENV / CG_TARGET
  *
  * 输出布局（模板在 [build].out + [target.<名>].out_subdir）：
- *   dist/<目标>/<环境>/                     ← 「加载已解压的扩展程序」选这里
- *   dist/<zip_prefix>-<环境>-v<版本>.zip    ← 商店上传用
+ *   dist/<channel>/<目标>/<环境>/                          ← 「加载已解压的扩展程序」选这里
+ *   dist/<channel>/<zip_prefix>-<channel>-<环境>-v<版本>.zip ← 商店上传用
+ *   channel = master（内部）/ public（公开），按当前分支自动判定，可用 --channel 覆盖
  *
  * 关键约束（改脚本时务必遵守）：
  *   · 绝不开 property 混淆（transformObjectKeys / mangle.properties）——
@@ -49,6 +50,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -100,6 +102,36 @@ const CONFIG_ARG = opt('config', undefined);
 let CONFIG_PATH;
 const BUILD_PATH = path.resolve(EXT_DIR, DEFAULT_BUILD_FILE);
 
+/** 当前 git 分支名（非 git 目录 / 旧版 git 失败时返回空串）。 */
+function currentBranch() {
+  try {
+    return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd: EXT_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** 产物通道：--channel / CG_CHANNEL > 公开模式 public > 当前分支（master / public）> master。 */
+function resolveChannel() {
+  const explicit = opt('channel', process.env.CG_CHANNEL);
+  let ch = explicit;
+  if (!ch) {
+    if (PUBLIC_MODE) ch = 'public';
+    else {
+      const b = currentBranch();
+      ch = b === 'public' || b === 'main' ? 'public' : 'master';
+    }
+  }
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(ch)) {
+    console.error(`✗ --channel 只接受字母数字/下划线/连字符，收到：${ch}`);
+    process.exit(1);
+  }
+  return ch.toLowerCase();
+}
+const CHANNEL = resolveChannel();
+
 function printHelp() {
   console.log(`用法：node tools/build.mjs [选项]
 
@@ -115,6 +147,7 @@ function printHelp() {
       --out=<目录>   自定义输出根（默认 [build].out，即 dist）
       --config=<路径> 业务配置路径（默认 private/login.config.toml）
       --public       公开模式：强制读取 login.config.example.toml（CI / 公开构建用）
+      --channel=<名> 产物通道目录（默认按当前分支：master / public）
       --check        只校验配置与 manifest.json / package.json / Worker 是否一致，不产出
       --sync-manifest 把 [manifest] 合成结果回写成仓库里的 manifest.json
       --list-envs    列出配置里所有环境后退出
@@ -123,6 +156,7 @@ function printHelp() {
 
 环境变量：CG_ENV=<名> 等价于 --env；CG_TARGET=<名> 等价于 --target
          CRISP_CONFIG=<路径> 等价于 --config；CRISP_PUBLIC=1 等价于 --public
+         CG_CHANNEL=<名> 等价于 --channel
 
 配置分两份：
   ${DEFAULT_CONFIG_FILE}   业务（身份 / manifest / 授权 / 统计 / 部署地址）—— 默认从 private/ 或 --config 读取，不入库
@@ -130,9 +164,10 @@ function printHelp() {
   ${DEFAULT_BUILD_FILE}   工具链（输出 / 文件集合 / 目标 / 压缩混淆）
 
 输出布局（模板在 [build].out + [target.<名>].out_subdir）：
-  dist/chrome/<环境>/   ← Chrome 商店包（其它 Chromium 分支也能直接加载）
-  dist/edge/<环境>/     ← Edge 加载项包
-  dist/*.zip            ← 商店上传用（文件名 = <zip_prefix>-<环境>-v<版本>.zip）`);
+  dist/<channel>/chrome/<环境>/   ← Chrome 商店包（其它 Chromium 分支也能直接加载）
+  dist/<channel>/edge/<环境>/     ← Edge 加载项包
+  dist/<channel>/*.zip            ← 商店上传用（<zip_prefix>-<channel>-<环境>-v<版本>.zip）
+  channel = master / public（默认按当前分支判定，--channel 可覆盖）`);
 }
 
 if (flag('help') || flag('h')) { printHelp(); process.exit(0); }
@@ -173,12 +208,12 @@ if (flag('list-targets')) {
   const declared = listTargets(buildCfg);
   console.log(`构建配置：${BUILD_PATH}`);
   console.log(`默认目标：${declared.join(', ')}`);
-  console.log(`输出根：${(buildCfg.build && buildCfg.build.out) || 'dist'}/<out_subdir>/`);
+  console.log(`输出根：${(buildCfg.build && buildCfg.build.out) || 'dist'}/<out_subdir>/（含 {channel}）`);
   console.log('可用目标：');
   for (const name of declared) {
     const t = (buildCfg.target || {})[name] || {};
     console.log(`  · ${name}`);
-    console.log(`      浏览器 ${t.browser || name} · 输出 ${t.out_subdir || `${name}/{env}`}/` +
+    console.log(`      浏览器 ${t.browser || name} · 输出 ${t.out_subdir || `{channel}/${name}/{env}`}/` +
       ` · zip 前缀 ${t.zip_prefix || name}` +
       (Array.isArray(t.drop_manifest_keys) && t.drop_manifest_keys.length
         ? ` · 剔除 manifest 键 ${t.drop_manifest_keys.join('/')}` : ''));
@@ -672,6 +707,7 @@ async function buildTarget(targetName) {
   const vars = {
     env: envName,
     target: targetName,
+    channel: CHANNEL,
     zip_prefix: target.zip_prefix,
     version,
   };
@@ -786,11 +822,12 @@ async function buildTarget(targetName) {
   // 打 zip（放输出根下，不放进 <目标>/<环境>/ 里面）
   let zipPath = null;
   if (DO_ZIP) {
-    /* pip 的命名：<zip_prefix>-<环境>-v<版本>[-min|-strong].zip。
-       只在非默认档位加后缀 —— 两个不同 preset 的包放同一个目录时才不会互相覆盖。 */
+    /* 命名：<zip_prefix>-<channel>-<环境>-v<版本>[-min|-strong].zip。
+       channel 区分 master / public，两个通道的包可以同时留在 dist 下不互相覆盖；
+       非默认档位再加后缀。 */
     const suffix = preset === 'minify' ? '-min' : preset === 'strong' ? '-strong' : '';
-    const zipName = `${target.zip_prefix}-${envName}-v${version}${suffix}.zip`;
-    zipPath = path.resolve(EXT_DIR, outRoot, zipName);
+    const zipName = `${target.zip_prefix}-${CHANNEL}-${envName}-v${version}${suffix}.zip`;
+    zipPath = path.resolve(EXT_DIR, outRoot, CHANNEL, zipName);
     assertSafeOut(zipPath);
     const zipBuf = makeZip(zipEntries);
     fs.mkdirSync(path.dirname(zipPath), { recursive: true });
@@ -809,6 +846,7 @@ async function main() {
   console.log('▶ 打包 Chromium 扩展');
   console.log(`  源目录 : ${EXT_DIR}`);
   console.log(`  业务   : ${path.relative(EXT_DIR, CONFIG_PATH)}${PUBLIC_MODE ? '  (public 模式)' : ''}`);
+  console.log(`  通道   : ${CHANNEL}`);
   console.log(`  工具链 : ${DEFAULT_BUILD_FILE}`);
   console.log(`  环境   : ${envName}${envName === build.default_env ? '  (默认)' : ''}`);
   console.log(`  目标   : ${targetNames.join(', ')}`);

@@ -172,7 +172,7 @@ export function listTargets(buildCfg) {
  * 解析单个构建目标（浏览器分支）。
  *
  * 目标只承载「构建身份」，不承载运行时行为：
- *   · out_subdir         —— 产物落在 <out>/<out_subdir>（支持 {env}）
+ *   · out_subdir         —— 产物落在 <out>/<out_subdir>（支持 {channel} {env}）
  *   · zip_prefix         —— zip 文件名前缀
  *   · drop_manifest_keys —— 该浏览器不认的 manifest 键（Edge 会剔除 Chrome 专属项）
  * 想在某个浏览器下改变运行时逻辑，请走 [behavior]，不要往这里加开关。
@@ -191,7 +191,7 @@ export function resolveTarget(buildCfg, targetName) {
     return {
       name,
       browser: DEFAULT_TARGET,
-      out_subdir: `${DEFAULT_TARGET}/{env}`,
+      out_subdir: `{channel}/${DEFAULT_TARGET}/{env}`,
       zip_prefix: DEFAULT_TARGET,
       drop_manifest_keys: [],
       app: {},
@@ -207,7 +207,7 @@ export function resolveTarget(buildCfg, targetName) {
   return {
     name,
     browser: String(t.browser || name),
-    out_subdir: String(t.out_subdir || `${name}/{env}`),
+    out_subdir: String(t.out_subdir || `{channel}/${name}/{env}`),
     zip_prefix: String(t.zip_prefix || name),
     drop_manifest_keys: Array.isArray(drop) ? drop.map(String) : [],
     // 允许 [target.<名>.app] / [target.<名>.manifest] 做目标级覆盖（一般留空）

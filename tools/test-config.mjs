@@ -231,6 +231,8 @@ const tEdge = resolveTarget(buildCfg, 'edge');
 ok('两个目标的 zip_prefix 不同', tChrome.zip_prefix !== tEdge.zip_prefix);
 ok('zip_prefix 里不含 {env} / {target} 之类的模板（环境由 build.mjs 拼）',
   !tChrome.zip_prefix.includes('{') && !tEdge.zip_prefix.includes('{'));
+ok('out_subdir 带 {channel}（master / public 的包能同时留在 dist 下）',
+  tChrome.out_subdir.includes('{channel}') && tEdge.out_subdir.includes('{channel}'));
 ok('out_subdir 带 {env}（两个环境的包能同时留在本地比）',
   tChrome.out_subdir.includes('{env}') && tEdge.out_subdir.includes('{env}'));
 eq('目标不影响授权参数',

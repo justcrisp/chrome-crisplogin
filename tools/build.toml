@@ -76,8 +76,8 @@ exclude = [
 #
 #   只描述「构建身份」，不描述运行时行为：
 #     · browser            —— 仅用于提示文案（edge://extensions）与日志
-#     · out_subdir         —— 产物目录 <build.out>/<out_subdir>，支持 {env}
-#     · zip_prefix         —— zip 名：<前缀>-<环境>-v<版本>[-min|-strong].zip
+#     · out_subdir         —— 产物目录 <build.out>/<out_subdir>，支持 {channel} {env}
+#     · zip_prefix         —— zip 名：<前缀>-<channel>-<环境>-v<版本>[-min|-strong].zip
 #     · drop_manifest_keys —— 该浏览器不认、必须从 manifest 里剔除的键
 #
 #   ⚠ 运行时源码（src/ 与 lib/）两个目标**逐字节相同**。
@@ -85,13 +85,13 @@ exclude = [
 # ---------------------------------------------------------------------------
 [target.chrome]
 browser = "chrome"
-out_subdir = "chrome/{env}"
+out_subdir = "{channel}/chrome/{env}"
 zip_prefix = "crisplogin"
 drop_manifest_keys = []
 
 [target.edge]
 browser = "edge"
-out_subdir = "edge/{env}"
+out_subdir = "{channel}/edge/{env}"
 # 别写成 "crisplogin-edge" 之外再叠 -edge：zip 名已经带 {target} 维度（见 build.mjs）。
 zip_prefix = "crisplogin-edge"
 # Edge 加载项不认这些 Chrome 专属 / 商店专属键，留着会被判 manifest 非法：
