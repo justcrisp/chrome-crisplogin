@@ -661,6 +661,13 @@ npm run mutate  # 100 个变异体：把关键修复改坏，测试必须变红
 npm run smoke   # 真机端到端（需要本机装了 Chrome）
 npm run verify  # 上面四件事全跑一遍
 
+# 产物按通道分目录：dist/<master|public>/<chrome|edge>/<env>/，zip 名也带通道，互不覆盖
+node tools/build.mjs --target=chrome                    # 内部：dist/master/...
+CRISP_PUBLIC=1 node tools/build.mjs --public --target=chrome   # 公开示例配置：dist/public/...
+
+# 推送前预览：看当前分支推到 GitHub 会不会被 pre-push 闸门拦截（不实际推送）
+node tools/prepush-guard.mjs --check --branch=public
+
 node tools/local-proxies.mjs            # 本地起 HTTP / HTTPS / SOCKS4 / SOCKS5 四种出口，测代理用
 node tools/local-proxies.mjs --auth u:p # 同上，但 HTTP/HTTPS 要 407、SOCKS5 要认证协商
 ```
