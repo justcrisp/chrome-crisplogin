@@ -241,7 +241,11 @@ if (flag('check') || flag('sync-manifest')) {
   }
 
   const { problems, warnings } = await checkConfig({
-    extDir: EXT_DIR, resolved, cfg, envName, publicMode: PUBLIC_MODE,
+    extDir: EXT_DIR,
+    resolved,
+    cfg,
+    envName,
+    publicMode: PUBLIC_MODE || path.basename(CONFIG_PATH) === EXAMPLE_CONFIG_FILE,
   });
   for (const w of warnings) console.warn(`⚠  ${w}`);
   if (problems.length) {
