@@ -1,5 +1,5 @@
 /**
- * Proxy entries (shared by popup / side panel / options page / background).
+ * Proxy entries shared by popup, side panel, options page and background.
  *
  * Only **pure functions** live here: parsing, normalising and converting to the
  * config shape chrome.proxy expects. The actual `chrome.proxy` calls are in

@@ -6,7 +6,7 @@
  * pages wrote their own, DOM structure, timers and "does clicking the action dismiss
  * it" would have three implementations, and one change would drift in two places.
  *
- * Structure (built on first call, so the HTML needs no empty shell in three pages):
+ * The DOM is built on first call, so the HTML needs no empty shell in three pages:
  *   <div class="toast">
  *     <span class="toast-t">text</span>
  *     <button class="toast-act">action</button>

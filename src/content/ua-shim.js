@@ -8,17 +8,17 @@
  * already know the UA at that moment.
  *
  * So there are two paths, and both are required:
- *   1. **Synchronous**: when the extension opens a tab it puts the UA into the URL
+ *   1. Synchronous path. When the extension opens a tab, it puts the UA into the URL
  *      fragment (`#__crisplogin__…;ua=…`). storage-shim parses it at document_start
  *      and hands it to us via `__crisploginUaHint`. This works on the first
  *      navigation, which is exactly when the UA matters most.
- *   2. **Asynchronous**: tabs the user opens (Cmd+T, typing in the address bar) have
- *      no fragment, so the ISOLATED bridge has to ask the background for config
+ *   2. Asynchronous path. Tabs the user opens (Cmd+T, typing in the address bar)
+ *      have no fragment, so the ISOLATED bridge has to ask the background for config
  *      (usually a few milliseconds). Late is better than never, and after a reload,
  *      as long as the window is still the same container, the next navigation takes
  *      the first path.
  *
- * More than `userAgent` is overridden: changing only that while leaving the real
+ * This overrides more than `userAgent`. Changing only that while leaving the real
  * `platform` / `userAgentData` makes the fingerprint contradict itself, which is
  * easier to detect than changing nothing. So the whole set changes together, and
  * the value rules match `uaProfile()` in `src/shared/ua.js` (both take only the UA

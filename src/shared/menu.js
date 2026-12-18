@@ -34,7 +34,7 @@
  * splits one glanceable line into two. Screen readers get their name from
  * `ariaLabel`; there is no need to draw a heading for that.
  *
- * While the menu is open, Esc **only closes the menu**: the key does not reach the
+ * While the menu is open, Esc closes only the menu. The key does not reach the
  * page, otherwise the snapshot view or login menu behind it would close too (one
  * key press, two layers gone).
  *

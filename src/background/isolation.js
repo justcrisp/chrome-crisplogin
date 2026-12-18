@@ -2,7 +2,7 @@
  * Virtual isolation layer for custom containers.
  *
  * Goal: custom containers no longer share one real cookie jar with the default
- * container. The approach (the standard combination available under MV3):
+ * container. The approach is the standard combination available under MV3:
  *   1. declarativeNetRequest injects and removes the Cookie request header per tabId;
  *   2. declarativeNetRequest strips Set-Cookie response headers per tabId so the real
  *      jar never stores cookies from a custom container;

@@ -1,5 +1,5 @@
 /**
- * Browser UA presets (shared by popup / side panel / background / page shims).
+ * Browser UA presets shared by popup, side panel, background and page shims.
  *
  * One identity has to change in three places; missing one makes it contradict itself,
  * and a contradiction is easier to detect than no change at all:

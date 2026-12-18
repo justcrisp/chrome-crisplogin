@@ -10,7 +10,7 @@
  *   derives from the parameters written in that file, and changing parameters later
  *   affects only new files while old files still open.
  *
- * -- Extension fingerprint (fp) --
+ * Extension fingerprint (fp)
  * Three checks, all built on the same constant `BACKUP_FP`:
  *   1. Top-level `fp` field: if it does not match, fail immediately with "this is
  *      not a CrispLogin backup", without even trying the passphrase (so the user's

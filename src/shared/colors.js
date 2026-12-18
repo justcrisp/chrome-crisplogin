@@ -15,7 +15,7 @@
  */
 
 /**
- * Colour names accepted by tab groups. **Only these**: anything else makes Chrome
+ * Colour names accepted by tab groups. Only these work. Anything else makes Chrome
  * throw.
  *
  * Grey is deliberately unused: it reads as "no colour", and every container here

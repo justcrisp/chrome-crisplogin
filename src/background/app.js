@@ -5,8 +5,8 @@
  * passes chrome in, so the real code can be loaded directly by Node and fed a fake
  * chrome for regression tests. No logic needs to be copied into the tests.
  *
- * The product is four things sharing one foundation (what a domain actually leaves
- * behind in the browser):
+ * The product is four things sharing one foundation: what a domain actually leaves
+ * behind in the browser.
  *
  *   Container. A named work container.
  *              A custom container is the tabs in the current window (optionally in

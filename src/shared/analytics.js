@@ -1,7 +1,7 @@
 /**
  * src/shared/analytics.js: feature usage analytics (GA4 Measurement Protocol)
  *
- * -- Why not gtag.js -------------------------------------------------
+ * Why not gtag.js
  * The MV3 CSP blocks remote scripts. The website's "dynamically insert
  * googletagmanager.com/gtag/js" approach cannot run in an extension at all (one CSP
  * error in the console, then silently no data). So the extension sends Measurement
@@ -10,7 +10,7 @@
  * on), which should not be there anyway: an extension has no "page", and what matters
  * is whether features get used.
  *
- * -- Three hard rules ------------------------------------------------
+ * Three hard rules
  *   1. **If it is not configured, send nothing at all.** If either the id or secret
  *      under `[analytics]` is empty, or the measurement ID has the wrong shape (for
  *      example an old UA- value), the whole module degrades to a no-op. Development
@@ -25,7 +25,7 @@
  *      loses a data point; it must never turn "account switch failed" into "account
  *      switch succeeded but the UI shows an error".
  *
- * -- Why send from the background, not from pages --------------------
+ * Why send from the background, not from pages
  * Every feature funnels through the background's message router (onMessage in
  * src/background/app.js). Hooking it once covers all four entry points: popup, side
  * panel, options page and context menu. Instrumenting each page separately means

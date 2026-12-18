@@ -2,7 +2,7 @@
    Changelog · single source of truth
    ============================================================
 
-   **Three readers, one dataset, two formats**:
+   **Three readers, one dataset, two formats.**
      · Upgrade popup       src/popup/popup.js        (shown once, only when the version changed)
      · Options "Changelog" src/options/options.js
        Both are inside the extension: they cover only the current release, and only
